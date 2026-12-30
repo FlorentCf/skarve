@@ -66,9 +66,9 @@ apply to SKV as to other readers.
 ## Optional encoding and summaries
 
 `chunk_edge` accepts `64`, `128`, `256`, or `"auto"` (default). Under `auto`, Skarve selects
-`128` for multi-band (≥ 2 bands) multi-byte (≥ 2 bytes/sample) rasters larger than 256×256
+`128` for multi-band (≥ 2 bands) multi-byte (≥ 2 bytes/sample) rasters larger than 512×512
 pixels (reducing boundary decode work 4× across bands and keeping chunk payloads
-L1/L2-cache-friendly), and `256` for 1-byte (`Byte`/`Int8`), single-band, or smaller (≤ 256 px
+L1/L2-cache-friendly), and `256` for 1-byte (`Byte`/`Int8`), single-band, or smaller (≤ 512 px
 on either side) rasters. `band_group` accepts 1..64, `codec` `none`/`deflate`, and
 `compression_level` 0..9. `predictor` defaults to `auto`, which deterministically
 selects `byte_delta_v1` for deflated rasters where every band has scalar width ≥ 2 bytes

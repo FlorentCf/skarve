@@ -152,7 +152,7 @@ fn resolve_chunk_edge(requested: usize, grid: &Grid, raw_metadata: &RawRasterMet
         .bands
         .iter()
         .any(|b| b.scalar_type.byte_width() >= 2);
-    let large_enough = grid.width > 256 && grid.height > 256;
+    let large_enough = grid.width > 512 && grid.height > 512;
     if multi_band && multi_byte && large_enough {
         128
     } else {
@@ -164,7 +164,7 @@ fn resolve_chunk_edge(requested: usize, grid: &Grid, raw_metadata: &RawRasterMet
 #[serde(default, deny_unknown_fields)]
 pub struct CompileOptions {
     /// Leaf chunk edge in pixels (`64`, `128`, `256`), or `0` / `"auto"` (default) to pick
-    /// `128` for multi-band multi-byte rasters larger than 256x256 px and `256` otherwise.
+    /// `128` for multi-band multi-byte rasters larger than 512x512 px and `256` otherwise.
     #[serde(
         serialize_with = "serialize_chunk_edge",
         deserialize_with = "deserialize_chunk_edge"
@@ -1717,97 +1717,107 @@ impl SkvSource {
         let codec = u32_at(&rec, 24);
         let is_delta = self.header.predictor == "byte_delta_v1";
         let t0 = Instant::now();
-        let (decoded, ctx_peak) = TL_SKV_IO_SCRATCH.with(|cell| -> Result<(Vec<u8>, usize)> {
-            let mut scratch = cell.borrow_mut();
-            let (encoded, recycled) = &mut *scratch;
-            encoded.resize(enc_len, 0);
-            let handle = {
-                let mut state = self.state();
-                // Another worker can start while this one decodes.
-                // Admit and charge the read under the same lock, then perform pread lock-free.
-                ensure!(state.admits(1), "SKV read budget exceeded");
-                let Store::Local { file, .. } = &state.store else {
-                    unreachable!()
+        let (decoded, has_mask, ctx_peak) =
+            TL_SKV_IO_SCRATCH.with(|cell| -> Result<(Vec<u8>, bool, usize)> {
+                let mut scratch = cell.borrow_mut();
+                let (encoded, recycled) = &mut *scratch;
+                encoded.resize(enc_len, 0);
+                let handle = {
+                    let mut state = self.state();
+                    // Another worker can start while this one decodes.
+                    // Admit and charge the read under the same lock, then perform pread lock-free.
+                    ensure!(state.admits(1), "SKV read budget exceeded");
+                    let Store::Local { file, .. } = &state.store else {
+                        unreachable!()
+                    };
+                    let handle = file.get()?;
+                    state.metrics.logical_reads += 1;
+                    state.metrics.logical_bytes += enc_len as u64;
+                    state.metrics.raw_encoded_bytes += enc_len as u64;
+                    handle
                 };
-                let handle = file.get()?;
-                state.metrics.logical_reads += 1;
-                state.metrics.logical_bytes += enc_len as u64;
-                state.metrics.raw_encoded_bytes += enc_len as u64;
-                handle
-            };
-            read_exact_at(&handle, off, encoded)?;
-            let hash = payload_hash(&self.header, id, &rec, encoded)?;
-            ensure!(
-                hash.as_bytes() == &rec[32..64],
-                "SKV payload checksum mismatch"
-            );
-            let mut decoded = std::mem::take(recycled);
-            if decoded.capacity() > expected.saturating_mul(2) {
-                decoded = Vec::new();
-            }
-            let ctx_peak = if is_delta && (scalar == 2 || scalar == 4) {
-                TL_DELTA_SCRATCH.with(|dcell| -> Result<usize> {
-                    let mut raw_buf = dcell.borrow_mut();
-                    let peak = decode_report_into(encoded, codec, expected, &mut raw_buf, cancel)?;
-                    let cells = w.checked_mul(h).context("SKV predictor size overflow")?;
-                    ensure!(
-                        (1..=256).contains(&w)
-                            && (1..=256).contains(&h)
-                            && cells.checked_mul(scalar) == Some(sample_bytes)
-                            && sample_bytes <= MAX_PREDICTOR_SCRATCH
-                            && sample_bytes.checked_add(cells) == Some(raw_buf.len()),
-                        "SKV predictor sample/mask length mismatch"
-                    );
-                    decoded.resize(expected, 0);
-                    let samples_in = &raw_buf[..sample_bytes];
-                    let samples_out = &mut decoded[..sample_bytes];
-                    if scalar == 4 {
-                        let (p0, rest) = samples_in.split_at(cells);
-                        let (p1, rest) = rest.split_at(cells);
-                        let (p2, p3) = rest.split_at(cells);
-                        crate::io::geotiff_native::prefix_sum_and_unshuffle_4_planes(
-                            p0,
-                            p1,
-                            p2,
-                            p3,
-                            w,
-                            h,
-                            samples_out,
-                        );
-                    } else {
-                        let (p0, p1) = samples_in.split_at(cells);
-                        crate::io::geotiff_native::prefix_sum_and_unshuffle_2_planes(
-                            p0,
-                            p1,
-                            w,
-                            h,
-                            samples_out,
-                        );
-                    }
-                    decoded[sample_bytes..].copy_from_slice(&raw_buf[sample_bytes..]);
-                    check_cancel(cancel)?;
-                    Ok(peak)
-                })?
-            } else {
-                let peak = decode_report_into(encoded, codec, expected, &mut decoded, cancel)?;
-                if is_delta {
-                    byte_delta(&mut decoded, sample_bytes, w, h, scalar, true, cancel)?;
+                read_exact_at(&handle, off, encoded)?;
+                let hash = payload_hash(&self.header, id, &rec, encoded)?;
+                ensure!(
+                    hash.as_bytes() == &rec[32..64],
+                    "SKV payload checksum mismatch"
+                );
+                let mut decoded = std::mem::take(recycled);
+                if decoded.capacity() > expected.saturating_mul(2) {
+                    decoded = Vec::new();
                 }
-                peak
-            };
-            Ok((decoded, ctx_peak))
-        })?;
+                let (has_mask, ctx_peak) = if is_delta && (scalar == 2 || scalar == 4) {
+                    TL_DELTA_SCRATCH.with(|dcell| -> Result<(bool, usize)> {
+                        let mut raw_buf = dcell.borrow_mut();
+                        let peak =
+                            decode_report_into(encoded, codec, expected, &mut raw_buf, cancel)?;
+                        let cells = w.checked_mul(h).context("SKV predictor size overflow")?;
+                        ensure!(
+                            (1..=256).contains(&w)
+                                && (1..=256).contains(&h)
+                                && cells.checked_mul(scalar) == Some(sample_bytes)
+                                && sample_bytes <= MAX_PREDICTOR_SCRATCH
+                                && sample_bytes.checked_add(cells) == Some(raw_buf.len()),
+                            "SKV predictor sample/mask length mismatch"
+                        );
+                        let has_mask = !all_mask_nonzero(&raw_buf[sample_bytes..]);
+                        let store_len = if has_mask { expected } else { sample_bytes };
+                        if decoded.len() != store_len {
+                            decoded.resize(store_len, 0);
+                        }
+                        let samples_in = &raw_buf[..sample_bytes];
+                        let samples_out = &mut decoded[..sample_bytes];
+                        if scalar == 4 {
+                            let (p0, rest) = samples_in.split_at(cells);
+                            let (p1, rest) = rest.split_at(cells);
+                            let (p2, p3) = rest.split_at(cells);
+                            crate::io::geotiff_native::prefix_sum_and_unshuffle_4_planes(
+                                p0,
+                                p1,
+                                p2,
+                                p3,
+                                w,
+                                h,
+                                samples_out,
+                            );
+                        } else {
+                            let (p0, p1) = samples_in.split_at(cells);
+                            crate::io::geotiff_native::prefix_sum_and_unshuffle_2_planes(
+                                p0,
+                                p1,
+                                w,
+                                h,
+                                samples_out,
+                            );
+                        }
+                        if has_mask {
+                            decoded[sample_bytes..].copy_from_slice(&raw_buf[sample_bytes..]);
+                        }
+                        check_cancel(cancel)?;
+                        Ok((has_mask, peak))
+                    })?
+                } else {
+                    let peak = decode_report_into(encoded, codec, expected, &mut decoded, cancel)?;
+                    if is_delta {
+                        byte_delta(&mut decoded, sample_bytes, w, h, scalar, true, cancel)?;
+                    }
+                    let has_mask = !all_mask_nonzero(&decoded[sample_bytes..]);
+                    if !has_mask {
+                        decoded.truncate(sample_bytes);
+                    }
+                    (has_mask, peak)
+                };
+                Ok((decoded, has_mask, ctx_peak))
+            })?;
         let rms = t0.elapsed().as_secs_f64() * 1000.0;
-        let dlen = decoded.len();
-        let mat_cells = dlen.saturating_sub(sample_bytes) as u64;
-        let has_mask = !all_mask_nonzero(&decoded[sample_bytes..]);
+        let mat_cells = expected.saturating_sub(sample_bytes) as u64;
         {
             let mut state = self.state();
             state.metrics.decode_ms += rms;
             state.metrics.libdeflate_context_peak_bytes =
                 state.metrics.libdeflate_context_peak_bytes.max(ctx_peak);
             state.metrics.decoder_calls += usize::from(codec != 0);
-            state.metrics.raw_decoded_bytes += dlen as u64;
+            state.metrics.raw_decoded_bytes += expected as u64;
             state.metrics.materialized_cells += mat_cells;
         }
         let arc = Arc::new(SkvDecodedBand {
@@ -3049,9 +3059,7 @@ impl WindowSource for SkvSource {
                         .collect();
                     visitor(&views)?;
                 }
-                if io_calls > 0 {
-                    self.state().store.verify_local()?;
-                }
+                self.state().store.verify_local()?;
                 Ok(Some(ReadMetrics {
                     raster_io_calls: io_calls,
                     read_decode_ms: total_rms,
@@ -6936,8 +6944,8 @@ mod auto_predictor_tests {
             Arc::new(MemoryRasterSource::new(grid, band_inputs, false).unwrap())
         };
 
-        // Multi-band multi-byte > 256 px -> auto selects chunk_edge=128 + byte_delta_v1.
-        let mb_f32 = make_sized(RawScalarType::Float32, 3, 300, 300);
+        // Multi-band multi-byte > 512x512 px -> auto selects chunk_edge=128 + byte_delta_v1.
+        let mb_f32 = make_sized(RawScalarType::Float32, 3, 600, 600);
         let rec_mb_f32 = compile(
             mb_f32.as_ref(),
             dir.path().join("mb_f32.skv").to_str().unwrap(),
@@ -6948,8 +6956,8 @@ mod auto_predictor_tests {
         assert_eq!(rec_mb_f32["chunk_edge"], 128);
         assert_eq!(rec_mb_f32["predictor"], "byte_delta_v1");
 
-        // Multi-band Int16 > 256x256 px -> auto selects chunk_edge=128 + byte_delta_v1.
-        let mb_i16 = make_sized(RawScalarType::Int16, 2, 300, 300);
+        // Multi-band Int16 > 512x512 px -> auto selects chunk_edge=128 + byte_delta_v1.
+        let mb_i16 = make_sized(RawScalarType::Int16, 2, 600, 600);
         let rec_mb_i16 = compile(
             mb_i16.as_ref(),
             dir.path().join("mb_i16.skv").to_str().unwrap(),
@@ -6960,19 +6968,29 @@ mod auto_predictor_tests {
         assert_eq!(rec_mb_i16["chunk_edge"], 128);
         assert_eq!(rec_mb_i16["predictor"], "byte_delta_v1");
 
-        // Narrow multi-band multi-byte strip (height <= 256) -> stays chunk_edge=256.
-        let narrow_mb_i16 = make_sized(RawScalarType::Int16, 2, 300, 200);
-        let rec_narrow = compile(
-            narrow_mb_i16.as_ref(),
-            dir.path().join("narrow_mb_i16.skv").to_str().unwrap(),
+        // Small / narrow multi-band multi-byte grids (width <= 512 or height <= 512) -> stay 256.
+        let small_mb_i16 = make_sized(RawScalarType::Int16, 2, 647, 389);
+        let rec_small = compile(
+            small_mb_i16.as_ref(),
+            dir.path().join("small_mb_i16.skv").to_str().unwrap(),
             &CompileOptions::default(),
             &cancel,
         )
         .unwrap();
-        assert_eq!(rec_narrow["chunk_edge"], 256);
+        assert_eq!(rec_small["chunk_edge"], 256);
 
-        // Multi-band 1-byte > 256 px -> stays chunk_edge=256 + predictor=none.
-        let mb_u8 = make_sized(RawScalarType::Byte, 3, 300, 300);
+        let boundary_mb_i16 = make_sized(RawScalarType::Int16, 2, 512, 512);
+        let rec_boundary = compile(
+            boundary_mb_i16.as_ref(),
+            dir.path().join("boundary_mb_i16.skv").to_str().unwrap(),
+            &CompileOptions::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(rec_boundary["chunk_edge"], 256);
+
+        // Multi-band 1-byte > 512 px -> stays chunk_edge=256 + predictor=none.
+        let mb_u8 = make_sized(RawScalarType::Byte, 3, 600, 600);
         let rec_mb_u8 = compile(
             mb_u8.as_ref(),
             dir.path().join("mb_u8.skv").to_str().unwrap(),
@@ -6983,8 +7001,8 @@ mod auto_predictor_tests {
         assert_eq!(rec_mb_u8["chunk_edge"], 256);
         assert_eq!(rec_mb_u8["predictor"], "none");
 
-        // Single-band Float32 > 256 px -> stays chunk_edge=256 + byte_delta_v1.
-        let sb_f32 = make_sized(RawScalarType::Float32, 1, 300, 300);
+        // Single-band Float32 > 512 px -> stays chunk_edge=256 + byte_delta_v1.
+        let sb_f32 = make_sized(RawScalarType::Float32, 1, 600, 600);
         let rec_sb_f32 = compile(
             sb_f32.as_ref(),
             dir.path().join("sb_f32.skv").to_str().unwrap(),
@@ -7027,5 +7045,79 @@ mod auto_predictor_tests {
         assert!(serde_json::from_value::<CompileOptions>(json!({"chunk_edge": 0})).is_err());
         assert!(serde_json::from_value::<CompileOptions>(json!({"chunk_edge": 17})).is_err());
         assert!(serde_json::from_value::<CompileOptions>(json!({"chunk_edge": "big"})).is_err());
+    }
+
+    #[test]
+    fn cached_visit_native_tile_rejects_mutation_inside_callback() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let grid = Grid {
+            width: 32,
+            height: 32,
+            transform: [0.0, 1.0, 0.0, 32.0, 0.0, -1.0],
+            crs: "EPSG:3857".into(),
+        };
+        let bytes: Vec<u8> = (0..(32 * 32))
+            .flat_map(|i| (i as f32).to_le_bytes())
+            .collect();
+        let orig = MemoryRasterSource::new(
+            grid,
+            vec![MemoryBandInput {
+                scalar_type: RawScalarType::Float32,
+                samples_le: MemoryStorage::Owned(Arc::from(bytes)),
+                mask: None,
+                nodata: None,
+                scale: 1.0,
+                offset: 0.0,
+                unit: None,
+                description: String::new(),
+            }],
+            false,
+        )
+        .unwrap();
+        let skv_path = dir.path().join("cached_mut.skv");
+        compile(
+            &orig,
+            skv_path.to_str().unwrap(),
+            &CompileOptions {
+                chunk_edge: 64,
+                ..CompileOptions::default()
+            },
+            &cancel,
+        )
+        .unwrap();
+        let spec: SourceSpec = serde_json::from_value(json!({
+            "location": skv_path.to_str().unwrap(),
+            "format": "skv",
+        }))
+        .unwrap();
+        let src = SkvSource::open(&spec, &cancel).unwrap();
+        // Warm the tile cache (first read performs I/O).
+        let first = src
+            .visit_native_tile(0, 0, &[0], 16 << 20, &cancel, &mut |_| Ok(()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.raster_io_calls, 1);
+        // Second read hits cache (io_calls == 0); mutating the file inside the callback must still
+        // fail closed immediately inside visit_native_tile and quarantine the source handle.
+        let mut mutated_inside = false;
+        let err = src
+            .visit_native_tile(0, 0, &[0], 16 << 20, &cancel, &mut |_| {
+                let mut f = fs::OpenOptions::new().append(true).open(&skv_path).unwrap();
+                f.write_all(&[0u8]).unwrap();
+                f.sync_all().unwrap();
+                mutated_inside = true;
+                Ok(())
+            })
+            .err()
+            .expect("cached visit_native_tile must reject mutation inside callback");
+        assert!(mutated_inside);
+        assert!(err.to_string().contains("changed"), "{err:#}");
+        // Handle remains quarantined even on subsequent visits.
+        assert!(
+            src.visit_native_tile(0, 0, &[0], 16 << 20, &cancel, &mut |_| Ok(()))
+                .is_err()
+        );
     }
 }

@@ -8,7 +8,7 @@ use libdeflate_sys::{
 };
 use std::{
     alloc::{Layout, alloc, dealloc},
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::c_void,
     marker::PhantomData,
     ptr::{self, NonNull},
@@ -100,6 +100,7 @@ fn release_charge(charge: usize) {
         cell.set(state);
     });
 }
+#[cfg(test)]
 unsafe extern "C" fn bounded_free(pointer: *mut c_void) {
     if pointer.is_null() {
         return;
@@ -152,6 +153,7 @@ impl BudgetScope {
             _same_thread: PhantomData,
         })
     }
+    #[cfg(test)]
     fn finish(mut self) -> Result<usize> {
         let state = STATE
             .try_with(|cell| {
@@ -175,10 +177,131 @@ impl Drop for BudgetScope {
         }
     }
 }
+unsafe extern "C" fn cached_free(pointer: *mut c_void) {
+    if pointer.is_null() {
+        return;
+    }
+    // SAFETY: allocated by `bounded_alloc` with the matching `Prefix` header.
+    // Does not touch `STATE`, so thread-exit TLS destruction order cannot observe a torn-down cell.
+    let base = unsafe { pointer.cast::<u8>().sub(PREFIX) };
+    let charge = unsafe { base.cast::<Prefix>().read().charge };
+    if let Ok(layout) = Layout::from_size_align(charge, ALIGN) {
+        unsafe {
+            dealloc(base, layout);
+        }
+    }
+}
+
+struct CachedDecompressor {
+    pointer: NonNull<libdeflate_decompressor>,
+    peak_bytes: usize,
+    _same_thread: PhantomData<Rc<()>>,
+}
+impl CachedDecompressor {
+    fn new() -> Result<Self> {
+        let mut budget = BudgetScope::enter(CONTEXT_BOUND)?;
+        let options = Options {
+            sizeof_options: std::mem::size_of::<Options>(),
+            malloc_func: Some(bounded_alloc),
+            free_func: Some(cached_free),
+        };
+        // SAFETY: repr(C) matches reviewed ABI; callbacks and options outlive alloc.
+        let pointer = NonNull::new(unsafe { libdeflate_alloc_decompressor_ex(&options) })
+            .context("SKV libdeflate context allocation failed within its 64 KiB cap")?;
+        let state = STATE
+            .try_with(|cell| {
+                let state = cell.get();
+                cell.set(IDLE);
+                state
+            })
+            .context("SKV decoder allocation accounting unavailable")?;
+        budget.finished = true;
+        ensure!(
+            state.active
+                && state.peak > 0
+                && state.peak <= CONTEXT_BOUND
+                && state.live <= CONTEXT_BOUND
+                && !state.invalid,
+            "SKV libdeflate cached context exceeded its 64 KiB cap"
+        );
+        Ok(Self {
+            pointer,
+            peak_bytes: state.peak,
+            _same_thread: PhantomData,
+        })
+    }
+}
+impl Drop for CachedDecompressor {
+    fn drop(&mut self) {
+        // SAFETY: allocated by `libdeflate_alloc_decompressor_ex` with `cached_free`.
+        unsafe {
+            libdeflate_free_decompressor(self.pointer.as_ptr());
+        }
+    }
+}
+
+thread_local! {
+    static TL_DECOMPRESSOR: RefCell<Option<CachedDecompressor>> = const { RefCell::new(None) };
+}
+
+fn run_decompress(
+    pointer: *mut libdeflate_decompressor,
+    input: &[u8],
+    expected: usize,
+    output: &mut Vec<u8>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let target = expected.max(1);
+    if output.capacity() < target {
+        output
+            .try_reserve_exact(target - output.capacity())
+            .context("SKV decoder output allocation failed")?;
+    }
+    if output.len() != expected {
+        output.resize(expected, 0);
+    }
+    check_cancel(cancel)?;
+    let (mut consumed, mut written) = (0usize, 0usize);
+    // SAFETY: disjoint slices with explicit lengths, initialized output of exact
+    // length, valid exclusive context and live size_t counters. C may leave
+    // failed output undefined; no failed output is returned or interpreted.
+    let status = unsafe {
+        libdeflate_zlib_decompress_ex(
+            pointer,
+            input.as_ptr().cast(),
+            input.len(),
+            output.as_mut_ptr().cast(),
+            output.len(),
+            &mut consumed,
+            &mut written,
+        )
+    };
+    // The full-buffer native call is the cancellation unit (at most 4 MiB).
+    if check_cancel(cancel).is_err() {
+        output.clear();
+        return Err(anyhow::anyhow!("cancelled"));
+    }
+    if status != 0 {
+        output.clear();
+        anyhow::bail!("invalid SKV zlib stream (libdeflate status {status})");
+    }
+    if consumed != input.len() {
+        output.clear();
+        anyhow::bail!("SKV compressed trailing data");
+    }
+    if written != expected {
+        output.clear();
+        anyhow::bail!("SKV decoded length mismatch");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 struct Decompressor {
     pointer: NonNull<libdeflate_decompressor>,
     _same_thread: PhantomData<Rc<()>>,
 }
+#[cfg(test)]
 impl Drop for Decompressor {
     fn drop(&mut self) {
         // SAFETY: allocated by the matching API, alive, uniquely owned and
@@ -198,8 +321,7 @@ pub(super) struct Decoded {
 #[cfg(test)]
 pub(super) fn decode_zlib(input: &[u8], expected: usize, cancel: &AtomicBool) -> Result<Decoded> {
     let mut output = Vec::new();
-    let context_peak_bytes =
-        decode_with_limit_into(input, expected, &mut output, cancel, CONTEXT_BOUND)?;
+    let context_peak_bytes = decode_zlib_into(input, expected, &mut output, cancel)?;
     Ok(Decoded {
         bytes: output,
         context_peak_bytes,
@@ -211,7 +333,26 @@ pub(super) fn decode_zlib_into(
     output: &mut Vec<u8>,
     cancel: &AtomicBool,
 ) -> Result<usize> {
-    decode_with_limit_into(input, expected, output, cancel, CONTEXT_BOUND)
+    if check_cancel(cancel).is_err() {
+        output.clear();
+        return Err(anyhow::anyhow!("cancelled"));
+    }
+    if input.is_empty() || input.len() > MAX_BLOCK || expected > MAX_BLOCK {
+        output.clear();
+        anyhow::bail!("SKV codec input/output exceeds bounded block size");
+    }
+    TL_DECOMPRESSOR.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let cached = match guard.as_ref() {
+            Some(c) => c,
+            None => {
+                *guard = Some(CachedDecompressor::new()?);
+                guard.as_ref().unwrap()
+            }
+        };
+        run_decompress(cached.pointer.as_ptr(), input, expected, output, cancel)?;
+        Ok(cached.peak_bytes)
+    })
 }
 #[cfg(test)]
 fn decode_with_limit(
@@ -227,6 +368,7 @@ fn decode_with_limit(
         context_peak_bytes,
     })
 }
+#[cfg(test)]
 fn decode_with_limit_into(
     input: &[u8],
     expected: usize,
@@ -255,46 +397,7 @@ fn decode_with_limit_into(
         pointer,
         _same_thread: PhantomData,
     };
-    let target = expected.max(1);
-    if output.capacity() < target {
-        output
-            .try_reserve_exact(target - output.capacity())
-            .context("SKV decoder output allocation failed")?;
-    }
-    output.resize(expected, 0);
-    check_cancel(cancel)?;
-    let (mut consumed, mut written) = (0usize, 0usize);
-    // SAFETY: disjoint slices with explicit lengths, initialized output of exact
-    // capacity, valid exclusive context and live size_t counters. C may leave
-    // failed output undefined; no failed output is returned or interpreted.
-    let status = unsafe {
-        libdeflate_zlib_decompress_ex(
-            context.pointer.as_ptr(),
-            input.as_ptr().cast(),
-            input.len(),
-            output.as_mut_ptr().cast(),
-            output.len(),
-            &mut consumed,
-            &mut written,
-        )
-    };
-    // The full-buffer native call is the cancellation unit (at most4MiB).
-    if check_cancel(cancel).is_err() {
-        output.clear();
-        return Err(anyhow::anyhow!("cancelled"));
-    }
-    if status != 0 {
-        output.clear();
-        anyhow::bail!("invalid SKV zlib stream (libdeflate status {status})");
-    }
-    if consumed != input.len() {
-        output.clear();
-        anyhow::bail!("SKV compressed trailing data");
-    }
-    if written != expected {
-        output.clear();
-        anyhow::bail!("SKV decoded length mismatch");
-    }
+    run_decompress(context.pointer.as_ptr(), input, expected, output, cancel)?;
     drop(context);
     budget.finish()
 }

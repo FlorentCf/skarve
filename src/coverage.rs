@@ -120,12 +120,12 @@ pub(crate) struct Edge {
 }
 
 impl Edge {
-    #[inline]
-    fn new(a: Coord<f64>, b: Coord<f64>, side: f64) -> Self {
-        let slope = if a.x == b.x || a.y == b.y || (a.y * 2.).floor() == (b.y * 2.).floor() {
+    #[inline(always)]
+    fn new_mode<const FMA: bool>(a: Coord<f64>, b: Coord<f64>, side: f64) -> Self {
+        let slope = if a.x == b.x || a.y == b.y || fast_floor(a.y * 2.) == fast_floor(b.y * 2.) {
             Dd::ZERO
         } else {
-            Dd::sub_f64(b.x, a.x) / Dd::sub_f64(b.y, a.y)
+            Dd::sub_f64(b.x, a.x).div_mode::<FMA>(Dd::sub_f64(b.y, a.y))
         };
         Self { a, b, side, slope }
     }
@@ -527,20 +527,15 @@ impl Zone {
 
         if near_edge_count > 0 {
             self.edges.reserve(near_edge_count);
-            for (ring, &(is_near, zone_is_left)) in self.pixels.rings.iter().zip(&self.ring_meta) {
-                if !is_near {
-                    continue;
-                }
-                for edge in self.pixels.ring(ring).windows(2) {
-                    let (a, b) = (edge[0], edge[1]);
-                    let down = a.y <= b.y;
-                    self.edges.push(Edge::new(
-                        if down { a } else { b },
-                        if down { b } else { a },
-                        if zone_is_left == down { 1. } else { -1. },
-                    ));
-                }
+            #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+            if std::arch::is_x86_feature_detected!("fma") {
+                // SAFETY: FMA support was verified at runtime above.
+                unsafe { self.build_edges_fma() };
+            } else {
+                self.build_edges_loop::<false>();
             }
+            #[cfg(not(all(target_arch = "x86_64", not(target_feature = "fma"))))]
+            self.build_edges_loop::<false>();
             // The order of equal edges must not depend on where a ring starts.
             self.edges.sort_unstable_by(|e, f| {
                 use std::cmp::Ordering;
@@ -571,6 +566,30 @@ impl Zone {
             }));
         }
         Ok(())
+    }
+
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+    #[target_feature(enable = "fma")]
+    unsafe fn build_edges_fma(&mut self) {
+        self.build_edges_loop::<true>();
+    }
+
+    #[inline(always)]
+    fn build_edges_loop<const FMA: bool>(&mut self) {
+        for (ring, &(is_near, zone_is_left)) in self.pixels.rings.iter().zip(&self.ring_meta) {
+            if !is_near {
+                continue;
+            }
+            for edge in self.pixels.ring(ring).windows(2) {
+                let (a, b) = (edge[0], edge[1]);
+                let down = a.y <= b.y;
+                self.edges.push(Edge::new_mode::<FMA>(
+                    if down { a } else { b },
+                    if down { b } else { a },
+                    if zone_is_left == down { 1. } else { -1. },
+                ));
+            }
+        }
     }
 
     /// Bucket axis-aligned near edges into O(N) CSR row lists clipped to `self.window`.
@@ -914,10 +933,10 @@ impl Zone {
         for row in rows {
             let top = y((row * size[1]).max(w[1]));
             let bottom = y(((row + 1) * size[1]).min(w[3]));
-            scratch.active.retain(|e| e.b.y > top);
+            scratch.active.retain(|e| e.edge.b.y > top);
             while let Some(edge) = self.edges.get(next).filter(|e| e.a.y < bottom) {
                 if edge.b.y > top {
-                    scratch.active.push(*edge);
+                    scratch.active.push(ActiveEdge::new(*edge));
                 }
                 next += 1;
             }
@@ -939,8 +958,8 @@ impl Zone {
             let mut done = all.start;
             for &[from, to] in &ranges {
                 // An edge at the border of a block can be rounded into the next one.
-                let from = (from - 1e-6).floor().max(left) as i64 + self.origin[0];
-                let to = (to + 1e-6).ceil().min(right) as i64 + self.origin[0];
+                let from = fast_floor(from - 1e-6).max(left) as i64 + self.origin[0];
+                let to = fast_ceil(to + 1e-6).min(right) as i64 + self.origin[0];
                 let columns = (from as usize / size[0]).max(done)..(to as usize).div_ceil(size[0]);
                 if !columns.is_empty() {
                     done = columns.end;
@@ -1462,7 +1481,7 @@ impl Zone {
             let top = (row as i64 - self.origin[1]) as f64;
             let bottom = top + 1.;
             let middle = top + 0.5;
-            active.retain(|e| e.b.y > top);
+            active.retain(|e| e.edge.b.y > top);
             if active.is_empty() && self.edges.get(next).is_none_or(|e| e.a.y >= bottom) {
                 let Some(edge) = self.edges.get(next) else {
                     break;
@@ -1478,7 +1497,8 @@ impl Zone {
             let mut enclosed = 0.0_f64;
             let mut beyond_h = Dd::ZERO;
 
-            for edge in active.iter() {
+            for ae in active.iter() {
+                let edge = &ae.edge;
                 self.apply_ortho_vert::<FMA>(
                     OrthoVert {
                         x: edge.a.x,
@@ -1556,7 +1576,7 @@ impl Zone {
                             &mut beyond_h,
                         );
                         if edge.b.y > bottom {
-                            active.push(*edge);
+                            active.push(ActiveEdge::new(*edge));
                         }
                     }
                 }
@@ -1615,10 +1635,10 @@ impl Zone {
                 check_cancel(cancel)?;
             }
             let top = (row as i64 - self.origin[1]) as f64;
-            scratch.active.retain(|e| e.b.y > top);
+            scratch.active.retain(|e| e.edge.b.y > top);
             while let Some(edge) = self.edges.get(next).filter(|e| e.a.y < top + 1.) {
                 if edge.b.y > top {
-                    scratch.active.push(*edge);
+                    scratch.active.push(ActiveEdge::new(*edge));
                 }
                 next += 1;
             }
@@ -1627,7 +1647,7 @@ impl Zone {
                 let Some(edge) = self.edges.get(next) else {
                     break;
                 };
-                row = (edge.a.y.floor() as i64 + self.origin[1]) as usize;
+                row = (fast_floor(edge.a.y) as i64 + self.origin[1]) as usize;
                 continue;
             }
             scratch.cut_edges_mode::<FMA>(top, top + 1., left, right, track_local);
@@ -1953,19 +1973,21 @@ impl Zone {
             active_horiz.clear();
         }
         let y = (row as i64 - self.origin[1]) as f64;
+        let mut ticks = 0u32;
         for &[from, to] in touched.iter() {
             let mut x = from;
             while x < to {
-                if x % 1024. == 0. {
+                if ticks & 1023 == 0 {
                     check_cancel(cancel)?;
                 }
+                ticks = ticks.wrapping_add(1);
                 let x1 = x + 1.;
                 let x_dd = Dd::from(x);
                 let x1_dd = Dd::from(x1);
                 if uniform {
-                    through.retain(|p| p.right > x_dd);
-                    while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
-                        if piece.right > x_dd {
+                    through.retain(|p| p.right.gt(x_dd));
+                    while let Some(piece) = pieces.get(next).filter(|p| p.left.lt(x1_dd)) {
+                        if piece.right.gt(x_dd) {
                             through.push(*piece);
                         }
                         next += 1;
@@ -1973,7 +1995,7 @@ impl Zone {
                 } else {
                     let mut keep = 0;
                     for i in 0..through.len() {
-                        if through[i].right > x_dd {
+                        if through[i].right.gt(x_dd) {
                             through[keep] = through[i];
                             through_ys[keep] = through_ys[i];
                             keep += 1;
@@ -1981,8 +2003,8 @@ impl Zone {
                     }
                     through.truncate(keep);
                     through_ys.truncate(keep);
-                    while let Some(piece) = pieces.get(next).filter(|p| p.left < x1_dd) {
-                        if piece.right > x_dd {
+                    while let Some(piece) = pieces.get(next).filter(|p| p.left.lt(x1_dd)) {
+                        if piece.right.gt(x_dd) {
                             through.push(*piece);
                             through_ys.push(piece_ys[next]);
                         }
@@ -1999,52 +2021,13 @@ impl Zone {
                     }
                 }
                 let sum = if through.len() == 1 {
-                    let piece = through[0];
-                    let base = right_of[next];
-                    if piece.left >= x_dd && piece.right <= x1_dd {
-                        // Common case: single edge segment wholly inside this pixel column.
-                        let unit = piece.height.1 == 0. && piece.height.0.abs() == 1.;
-                        if piece.height.0 >= 0. {
-                            let part = if piece.left == piece.right {
-                                piece.left.add_f64(-x)
-                            } else {
-                                (piece.left.add_f64(-x) + piece.right.add_f64(-x)).half()
-                            };
-                            let term = if unit {
-                                part
-                            } else {
-                                piece.height.mul_mode::<FMA>(part)
-                            };
-                            base.add_fast(term)
-                        } else {
-                            let part = if piece.left == piece.right {
-                                (-piece.left).add_f64(x1)
-                            } else {
-                                ((-piece.right).add_f64(x1) + (-piece.left).add_f64(x1)).half()
-                            };
-                            let term = if unit {
-                                part
-                            } else {
-                                (-piece.height).mul_mode::<FMA>(part)
-                            };
-                            base.add_fast(piece.height).add_fast(term)
-                        }
-                    } else if piece.height.0 >= 0. {
-                        let part = part_before_inv_mode::<FMA>(
-                            piece.left.add_f64(-x),
-                            piece.right.add_f64(-x),
-                            piece.inv_span,
-                        );
-                        base.add_fast(piece.height.mul_mode::<FMA>(part))
+                    let piece = &through[0];
+                    let base = if piece.height.0 < 0. {
+                        right_of[next].add_fast(piece.height)
                     } else {
-                        let part = part_before_inv_mode::<FMA>(
-                            (-piece.right).add_f64(x1),
-                            (-piece.left).add_f64(x1),
-                            piece.inv_span,
-                        );
-                        base.add_fast(piece.height)
-                            .add_fast((-piece.height).mul_mode::<FMA>(part))
-                    }
+                        right_of[next]
+                    };
+                    base.add_fast(piece_contrib_mode::<FMA>(piece, x, x1, x_dd, x1_dd))
                 } else {
                     let mut sum = right_of[next];
                     for piece in through.iter() {
@@ -2053,45 +2036,7 @@ impl Zone {
                         }
                     }
                     for piece in through.iter() {
-                        let unit = piece.height.1 == 0. && piece.height.0.abs() == 1.;
-                        let part = if piece.left >= x_dd && piece.right <= x1_dd {
-                            if piece.height.0 >= 0. {
-                                let p = if piece.left == piece.right {
-                                    piece.left.add_f64(-x)
-                                } else {
-                                    (piece.left.add_f64(-x) + piece.right.add_f64(-x)).half()
-                                };
-                                if unit {
-                                    p
-                                } else {
-                                    piece.height.mul_mode::<FMA>(p)
-                                }
-                            } else {
-                                let p = if piece.left == piece.right {
-                                    (-piece.left).add_f64(x1)
-                                } else {
-                                    ((-piece.right).add_f64(x1) + (-piece.left).add_f64(x1)).half()
-                                };
-                                if unit {
-                                    p
-                                } else {
-                                    (-piece.height).mul_mode::<FMA>(p)
-                                }
-                            }
-                        } else if piece.height.0 >= 0. {
-                            piece.height.mul_mode::<FMA>(part_before_inv_mode::<FMA>(
-                                piece.left.add_f64(-x),
-                                piece.right.add_f64(-x),
-                                piece.inv_span,
-                            ))
-                        } else {
-                            (-piece.height).mul_mode::<FMA>(part_before_inv_mode::<FMA>(
-                                (-piece.right).add_f64(x1),
-                                (-piece.left).add_f64(x1),
-                                piece.inv_span,
-                            ))
-                        };
-                        sum = sum.add_fast(part);
+                        sum = sum.add_fast(piece_contrib_mode::<FMA>(piece, x, x1, x_dd, x1_dd));
                     }
                     sum
                 };
@@ -2115,7 +2060,7 @@ impl Zone {
                 } else if uniform {
                     let mut d = 0.;
                     for piece in through.iter() {
-                        let (dx, dy) = if piece.left >= x_dd && piece.right <= x1_dd {
+                        let (dx, dy) = if piece.left.ge(x_dd) && piece.right.le(x1_dd) {
                             (
                                 (piece.right.to_f64() - piece.left.to_f64()).max(0.),
                                 piece.height.to_f64().abs(),
@@ -2130,7 +2075,7 @@ impl Zone {
                     let mut d = 0.;
                     for (piece, &[y_l, y_r]) in through.iter().zip(through_ys.iter()) {
                         let (left_p, right_p) = (piece.left.to_f64(), piece.right.to_f64());
-                        let (dx, dy) = if piece.left >= x_dd && piece.right <= x1_dd {
+                        let (dx, dy) = if piece.left.ge(x_dd) && piece.right.le(x1_dd) {
                             ((right_p - left_p).max(0.), piece.height.to_f64().abs())
                         } else {
                             piece.axes_in_pixel(x)
@@ -2195,8 +2140,8 @@ impl Zone {
                 continue;
             }
             // Pixels whose center is between the edges. No edge touches any other part of them.
-            let mut from = (start - 0.5).ceil().max(left);
-            let to = (x - 0.5).ceil().min(right);
+            let mut from = fast_ceil(start - 0.5).max(left);
+            let to = fast_ceil(x - 0.5).min(right);
             while from < to {
                 while touched.next_if(|t| t[1] <= from).is_some() {}
                 let gap = touched.peek().map_or(to, |t| t[0].min(to));
@@ -2227,6 +2172,14 @@ impl Dd {
         Self(s + 0., e + 0.)
     }
 
+    /// Dekker's `FastTwoSum`, exact whenever `|hi| >= |lo|` or `hi == 0.0`.
+    #[inline(always)]
+    fn quick_norm(hi: f64, lo: f64) -> Self {
+        let s = hi + lo;
+        let e = lo - (s - hi);
+        Self(s + 0., e + 0.)
+    }
+
     #[inline(always)]
     fn from(v: f64) -> Self {
         Self(v + 0., 0.)
@@ -2241,8 +2194,7 @@ impl Dd {
     #[inline(always)]
     fn add_f64(self, rhs: f64) -> Self {
         let (s, e) = crate::rounding::two_sum(self.0, rhs);
-        let (hi, lo) = crate::rounding::two_sum(s, e + self.1);
-        Self(hi + 0., lo + 0.)
+        Self::quick_norm(s, e + self.1)
     }
 
     /// Bit-exact addition taking single-component fast paths when either operand has `lo == 0`.
@@ -2266,26 +2218,28 @@ impl Dd {
     }
 
     #[inline(always)]
-    fn mul_f64_mode<const FMA: bool>(self, rhs: f64) -> Self {
-        let (p, e) = two_prod_mode::<FMA>(self.0, rhs);
-        Self::norm(p, e + self.1 * rhs)
-    }
-
-    #[inline(always)]
     fn mul_mode<const FMA: bool>(self, rhs: Self) -> Self {
         let (p, e) = two_prod_mode::<FMA>(self.0, rhs.0);
-        Self::norm(p, e + (self.0 * rhs.1 + self.1 * rhs.0))
+        Self::quick_norm(p, e + (self.0 * rhs.1 + self.1 * rhs.0))
     }
 
+    /// Accurate 2-step double-double division (`DWDivDW2`, Joldes–Muller–Popescu 2017 Alg. 15),
+    /// odd under both `self -> -self` and `rhs -> -rhs` and accurate to >102 bits.
     #[inline(always)]
     fn div_mode<const FMA: bool>(self, rhs: Self) -> Self {
         let q1 = self.0 / rhs.0;
-        let r = self - rhs.mul_f64_mode::<FMA>(q1);
-        let q2 = r.0 / rhs.0;
-        let r = r - rhs.mul_f64_mode::<FMA>(q2);
-        let q3 = r.0 / rhs.0;
-        let (s, e) = crate::rounding::two_sum(q1, q2);
-        Self::norm(s, e + q3)
+        if !q1.is_finite() || q1 == 0. {
+            return Self(q1 + 0., 0.);
+        }
+        let (p, e) = two_prod_mode::<FMA>(q1, rhs.0);
+        let r_hi = self.0 - p;
+        let q2 = ((r_hi - e) + (self.1 - q1 * rhs.1)) / rhs.0;
+        Self::quick_norm(q1, q2)
+    }
+
+    #[inline(always)]
+    fn abs(self) -> Self {
+        if self.0 < 0. { -self } else { self }
     }
 
     #[inline(always)]
@@ -2305,22 +2259,42 @@ impl Dd {
 
     #[inline(always)]
     fn cmp(self, other: Self) -> std::cmp::Ordering {
-        (self.0.total_cmp(&other.0)).then_with(|| self.1.total_cmp(&other.1))
+        if self.0 < other.0 {
+            std::cmp::Ordering::Less
+        } else if self.0 > other.0 {
+            std::cmp::Ordering::Greater
+        } else if self.1 < other.1 {
+            std::cmp::Ordering::Less
+        } else if self.1 > other.1 {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
     }
 
     #[inline(always)]
-    fn max(self, other: Self) -> Self {
-        if self.cmp(other).is_ge() { self } else { other }
+    fn lt(self, other: Self) -> bool {
+        self.0 < other.0 || (self.0 == other.0 && self.1 < other.1)
     }
 
     #[inline(always)]
-    fn min(self, other: Self) -> Self {
-        if self.cmp(other).is_le() { self } else { other }
+    fn le(self, other: Self) -> bool {
+        self.0 < other.0 || (self.0 == other.0 && self.1 <= other.1)
+    }
+
+    #[inline(always)]
+    fn gt(self, other: Self) -> bool {
+        self.0 > other.0 || (self.0 == other.0 && self.1 > other.1)
+    }
+
+    #[inline(always)]
+    fn ge(self, other: Self) -> bool {
+        self.0 > other.0 || (self.0 == other.0 && self.1 >= other.1)
     }
 
     #[inline(always)]
     fn floor(self) -> f64 {
-        let f = self.0.floor();
+        let f = fast_floor(self.0);
         if f == self.0 && self.1 < 0. {
             f - 1.
         } else {
@@ -2330,7 +2304,7 @@ impl Dd {
 
     #[inline(always)]
     fn ceil(self) -> f64 {
-        let c = self.0.ceil();
+        let c = fast_ceil(self.0);
         if c == self.0 && self.1 > 0. {
             c + 1.
         } else {
@@ -2361,7 +2335,7 @@ impl std::ops::Add for Dd {
         let (s, e) = crate::rounding::two_sum(self.0, rhs.0);
         let (t, f) = crate::rounding::two_sum(self.1, rhs.1);
         let (hi, m) = crate::rounding::two_sum(s, e + t);
-        Self::norm(hi, m + f)
+        Self::quick_norm(hi, m + f)
     }
 }
 
@@ -2407,33 +2381,36 @@ impl std::ops::Div for Dd {
     }
 }
 
-/// Average fraction of `[0, 1]` lying before a segment spanning `[a, b]` (`a <= b`), using
-/// precomputed `inv_span = 1 / (b - a)` when the piece spans multiple pixel columns.
+/// Exact 106-bit Green's-theorem contribution of a single row piece inside pixel column `[x, x + 1]`,
+/// normalized to positive height (`height < 0` is mirrored around `x + 1` so all four quadrants
+/// execute bit-identical operations).
 #[inline(always)]
-fn part_before_inv_mode<const FMA: bool>(a: Dd, b: Dd, inv_span: Dd) -> Dd {
-    if a >= Dd::ZERO && b <= Dd::ONE {
-        return (a + b).half();
-    }
-    if a <= Dd::ZERO && b >= Dd::ONE {
-        let num = b.add_f64(-0.5);
-        return if inv_span.0 != 0. {
-            num.mul_mode::<FMA>(inv_span)
-        } else {
-            num.div_mode::<FMA>(b - a)
-        };
-    }
-    let from = a.max(Dd::ZERO);
-    let to = b.min(Dd::ONE);
-    let num = ((from + to).half().mul_mode::<FMA>(to - from)) + (b - to);
-    if inv_span.0 != 0. {
-        num.mul_mode::<FMA>(inv_span)
+fn piece_contrib_mode<const FMA: bool>(piece: &Piece, x: f64, x1: f64, x_dd: Dd, x1_dd: Dd) -> Dd {
+    let pos = piece.height.0 >= 0.;
+    let (a, b) = if pos {
+        (piece.left.add_f64(-x), piece.right.add_f64(-x))
     } else {
-        let span = b - a;
-        if span.0 == 0. {
-            from
+        ((-piece.right).add_f64(x1), (-piece.left).add_f64(x1))
+    };
+    if piece.left.ge(x_dd) && piece.right.le(x1_dd) {
+        let part = if piece.left == piece.right {
+            a
         } else {
-            num.div_mode::<FMA>(span)
+            (a + b).half()
+        };
+        if piece.height.1 == 0. && piece.height.0.abs() == 1. {
+            part
+        } else {
+            let abs_h = if pos { piece.height } else { -piece.height };
+            abs_h.mul_mode::<FMA>(part)
         }
+    } else if a.le(Dd::ZERO) && b.ge(Dd::ONE) {
+        b.add_f64(-0.5).mul_mode::<FMA>(piece.scale)
+    } else if a.le(Dd::ZERO) {
+        b.mul_mode::<FMA>(piece.scale).mul_mode::<FMA>(b).half()
+    } else {
+        let tri = (-a).add_f64(1.).mul_mode::<FMA>(a.add_f64(1.)).half();
+        (b.add_f64(-1.) + tri).mul_mode::<FMA>(piece.scale)
     }
 }
 
@@ -2468,6 +2445,29 @@ impl Covered {
     }
 }
 
+/// An active scanline edge with lazily cached bottom-row intersection and `|dy / dx|` scale.
+#[derive(Clone, Copy, Debug)]
+struct ActiveEdge {
+    edge: Edge,
+    /// Row `y` where `at_x` was evaluated (`NaN` until cached).
+    at_y: f64,
+    at_x: Dd,
+    /// Cached `|(b.y - a.y) / (b.x - a.x)|` for multi-column pieces (`Dd::ZERO` until needed).
+    inv_slope: Dd,
+}
+
+impl ActiveEdge {
+    #[inline(always)]
+    fn new(edge: Edge) -> Self {
+        Self {
+            edge,
+            at_y: f64::NAN,
+            at_x: Dd::ZERO,
+            inv_slope: Dd::ZERO,
+        }
+    }
+}
+
 /// The piece of an edge inside the current row.
 #[derive(Clone, Copy, Debug)]
 struct Piece {
@@ -2475,8 +2475,9 @@ struct Piece {
     right: Dd,
     /// Height of the piece, negative if the zone lies to its right.
     height: Dd,
-    /// Precomputed `1 / (right - left)` when the piece crosses multiple pixel columns, else 0.
-    inv_span: Dd,
+    /// Precomputed `|height| / (right - left) = |(b.y - a.y) / (b.x - a.x)|` when the piece
+    /// crosses multiple pixel columns, else 0.
+    scale: Dd,
 }
 
 impl Piece {
@@ -2520,11 +2521,13 @@ struct OrthoCol {
 #[derive(Debug, Default)]
 pub(crate) struct Scratch {
     /// Edges that touch the current row.
-    active: Vec<Edge>,
+    active: Vec<ActiveEdge>,
     /// Their pieces inside the row, from left to right.
     pieces: Vec<Piece>,
     /// Parallel `[y_at_left, y_at_right]` for `pieces`, populated only when `!local_blur.is_uniform()`.
     piece_ys: Vec<[f64; 2]>,
+    /// Reusable buffer for sorting `(Piece, [f64; 2])` when `!local_blur.is_uniform()`.
+    paired_pieces: Vec<(Piece, [f64; 2])>,
     /// For each piece the height of it and all pieces after it.
     right_of: Vec<Dd>,
     /// Pieces that touch the current pixel.
@@ -2572,14 +2575,15 @@ impl Scratch {
         let left_dd = Dd::from(left);
         let right_dd = Dd::from(right);
         let mut beyond = Dd::ZERO;
-        for edge in &self.active {
+        for active in &mut self.active {
+            let edge = &active.edge;
             if edge.a.y == edge.b.y {
                 let (lo_x, hi_x) = if edge.a.x <= edge.b.x {
                     (edge.a.x, edge.b.x)
                 } else {
                     (edge.b.x, edge.a.x)
                 };
-                let (first, end) = (lo_x.floor().max(left), hi_x.ceil().min(right));
+                let (first, end) = (fast_floor(lo_x).max(left), fast_ceil(hi_x).min(right));
                 if first < end {
                     if self.touched.last() != Some(&[first, end]) {
                         self.touched.push([first, end]);
@@ -2594,7 +2598,7 @@ impl Scratch {
                 let x = edge.a.x;
                 let from = edge.a.y.max(top);
                 let to = edge.b.y.min(bottom);
-                let (first, end) = (x.floor().max(left), x.ceil().min(right));
+                let (first, end) = (fast_floor(x).max(left), fast_ceil(x).min(right));
                 if first < end && self.touched.last() != Some(&[first, end]) {
                     self.touched.push([first, end]);
                 }
@@ -2608,15 +2612,15 @@ impl Scratch {
                 let height = Dd::sub_f64(to, from).scale_sign(edge.side);
                 if height.0 != 0. {
                     let x_dd = Dd::from(x);
-                    if x_dd > left_dd {
-                        if x_dd >= right_dd {
+                    if x_dd.gt(left_dd) {
+                        if x_dd.ge(right_dd) {
                             beyond = beyond.add_fast(height);
                         } else {
                             self.pieces.push(Piece {
                                 left: x_dd,
                                 right: x_dd,
                                 height,
-                                inv_span: Dd::ZERO,
+                                scale: Dd::ZERO,
                             });
                             if track_local {
                                 self.piece_ys.push([from, to]);
@@ -2628,15 +2632,20 @@ impl Scratch {
             }
             let (u, from) = if edge.a.y >= top {
                 (Dd::from(edge.a.x), edge.a.y)
+            } else if active.at_y == top {
+                (active.at_x, top)
             } else {
                 (edge.at_dd_mode::<FMA>(top), top)
             };
             let (v, to) = if edge.b.y <= bottom {
                 (Dd::from(edge.b.x), edge.b.y)
             } else {
-                (edge.at_dd_mode::<FMA>(bottom), bottom)
+                let x = edge.at_dd_mode::<FMA>(bottom);
+                active.at_y = bottom;
+                active.at_x = x;
+                (x, bottom)
             };
-            let (lo, hi, y_l, y_r) = if u.cmp(v).is_le() {
+            let (lo, hi, y_l, y_r) = if u.le(v) {
                 (u, v, from, to)
             } else {
                 (v, u, to, from)
@@ -2660,16 +2669,28 @@ impl Scratch {
                 }
             }
             let height = Dd::sub_f64(to, from).scale_sign(edge.side);
-            if height.0 != 0. && hi > left_dd {
-                if lo >= right_dd {
+            if height.0 != 0. && hi.gt(left_dd) {
+                if lo.ge(right_dd) {
                     beyond = beyond.add_fast(height);
                 } else {
-                    let inv_span = if hi_cl > lo_fl + 1. {
-                        let span = hi - lo;
-                        if span.0 > 0. {
-                            Dd::ONE.div_mode::<FMA>(span)
+                    let scale = if hi_cl > lo_fl + 1. {
+                        if active.inv_slope.0 != 0. {
+                            active.inv_slope
                         } else {
-                            Dd::ZERO
+                            let s = Dd::sub_f64(edge.b.y, edge.a.y)
+                                .div_mode::<FMA>(Dd::sub_f64(edge.b.x, edge.a.x).abs());
+                            let s = if s.0.is_finite() {
+                                s
+                            } else {
+                                let span = hi - lo;
+                                if span.0 > 0. {
+                                    height.abs().div_mode::<FMA>(span)
+                                } else {
+                                    Dd::ZERO
+                                }
+                            };
+                            active.inv_slope = s;
+                            s
                         }
                     } else {
                         Dd::ZERO
@@ -2678,7 +2699,7 @@ impl Scratch {
                         left: lo,
                         right: hi,
                         height,
-                        inv_span,
+                        scale,
                     });
                     if track_local {
                         self.piece_ys.push([y_l, y_r]);
@@ -2715,7 +2736,7 @@ impl Scratch {
             match self.pieces.len() {
                 0 | 1 => {}
                 2 => {
-                    if self.pieces[0].left.cmp(self.pieces[1].left).is_gt() {
+                    if self.pieces[0].left.gt(self.pieces[1].left) {
                         self.pieces.swap(0, 1);
                     }
                 }
@@ -2730,25 +2751,26 @@ impl Scratch {
             match self.pieces.len() {
                 0 | 1 => {}
                 2 => {
-                    if self.pieces[0].left.cmp(self.pieces[1].left).is_gt() {
+                    if self.pieces[0].left.gt(self.pieces[1].left) {
                         self.pieces.swap(0, 1);
                         self.piece_ys.swap(0, 1);
                     }
                 }
                 _ => {
-                    let mut paired: Vec<(Piece, [f64; 2])> = self
-                        .pieces
-                        .iter()
-                        .copied()
-                        .zip(self.piece_ys.iter().copied())
-                        .collect();
-                    paired.sort_unstable_by(|(a, _), (b, _)| {
+                    self.paired_pieces.clear();
+                    self.paired_pieces.extend(
+                        self.pieces
+                            .iter()
+                            .copied()
+                            .zip(self.piece_ys.iter().copied()),
+                    );
+                    self.paired_pieces.sort_unstable_by(|(a, _), (b, _)| {
                         a.left
                             .cmp(b.left)
                             .then_with(|| a.right.cmp(b.right))
                             .then_with(|| a.height.cmp(b.height))
                     });
-                    for (i, (p, ys)) in paired.into_iter().enumerate() {
+                    for (i, &(p, ys)) in self.paired_pieces.iter().enumerate() {
                         self.pieces[i] = p;
                         self.piece_ys[i] = ys;
                     }

@@ -351,12 +351,15 @@ def test_python_header_cache_geotiff_and_skv(tmp_path: Path):
 
 
 def test_python_auto_skv_chunk_edge(tmp_path: Path):
-    arr_mb = np.ones((3, 300, 300), dtype=np.float32)
-    tif_mb = tmp_path / "mb300.tif"
-    _write_uncompressed_geotiff(tif_mb, arr_mb, (0.0, 1.0, 0.0, 300.0, 0.0, -1.0), epsg=3857)
-    arr_sb = np.ones((1, 300, 300), dtype=np.float32)
-    tif_sb = tmp_path / "sb300.tif"
-    _write_uncompressed_geotiff(tif_sb, arr_sb, (0.0, 1.0, 0.0, 300.0, 0.0, -1.0), epsg=3857)
+    arr_mb = np.ones((3, 520, 520), dtype=np.float32)
+    tif_mb = tmp_path / "mb520.tif"
+    _write_uncompressed_geotiff(tif_mb, arr_mb, (0.0, 1.0, 0.0, 520.0, 0.0, -1.0), epsg=3857)
+    arr_small = np.ones((3, 300, 300), dtype=np.float32)
+    tif_small = tmp_path / "mb300.tif"
+    _write_uncompressed_geotiff(tif_small, arr_small, (0.0, 1.0, 0.0, 300.0, 0.0, -1.0), epsg=3857)
+    arr_sb = np.ones((1, 520, 520), dtype=np.float32)
+    tif_sb = tmp_path / "sb520.tif"
+    _write_uncompressed_geotiff(tif_sb, arr_sb, (0.0, 1.0, 0.0, 520.0, 0.0, -1.0), epsg=3857)
     with skarve.Skarve() as sk:
         with sk.infuse(tif_mb) as src_mb:
             rec_auto = src_mb.compile(tmp_path / "mb_auto.skv")
@@ -364,6 +367,10 @@ def test_python_auto_skv_chunk_edge(tmp_path: Path):
             assert rec_auto["predictor"] == "byte_delta_v1"
             rec_256 = src_mb.compile(tmp_path / "mb_256.skv", chunk_edge=256)
             assert rec_256["chunk_edge"] == 256
+        with sk.infuse(tif_small) as src_small:
+            rec_small = src_small.compile(tmp_path / "mb_small.skv")
+            assert rec_small["chunk_edge"] == 256
+            assert rec_small["predictor"] == "byte_delta_v1"
         with sk.infuse(tif_sb) as src_sb:
             rec_sb = src_sb.compile(tmp_path / "sb_auto.skv")
             assert rec_sb["chunk_edge"] == 256

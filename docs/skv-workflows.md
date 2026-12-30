@@ -35,7 +35,7 @@ passed as `@source.json`, including bounded HTTP options and an explicit mapping
 `verify-skv` reads and validates all payloads; it is a deliberate full object read,
 not a free metadata check.
 
-Compilation options are `chunk_edge` (64, 128 or 256; default 256), `band_group`
+Compilation options are `chunk_edge` (64, 128, 256, or `"auto"`; default `"auto"`), `band_group`
 (1–64; default 4), `codec` (`deflate` or `none`; default `deflate`),
 `compression_level` (0–9; default 3), `summaries` (default true), `working_bytes`
 (16–256 MiB; default 64 MiB), and `max_output_bytes` (up to 128 GiB; default 2 GiB).

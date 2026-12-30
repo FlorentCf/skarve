@@ -264,6 +264,118 @@ impl Pixels {
         let across = right - left + 1;
         let tile = |row: usize, column: usize| (div_y(row) - top) * across + div_x(column) - left;
         let num_tiles = across * (bottom - top + 1);
+
+        if num_tiles <= 4 {
+            let mut counts = [[0u32; 2]; 4];
+            let mut span_pixels = [0usize; 4];
+            let mut cell_area = [Sum::default(); 4];
+            let mut bounds = [Bounds::NOTHING; 4];
+
+            for span in spans {
+                let mut start = span.start;
+                let row_tile = (div_y(span.row) - top) * across;
+                let local_row = rem_y(span.row);
+                while start < span.end {
+                    let column = div_x(start);
+                    let col_base = mul_x(column);
+                    let end = span.end.min(mul_x(column + 1));
+                    let idx = row_tile + column - left;
+                    counts[idx][0] += 1;
+                    let lstart = start - col_base;
+                    let lend = end - col_base;
+                    span_pixels[idx] += lend - lstart;
+                    let b = &mut bounds[idx].0;
+                    b[0] = b[0].min(lstart);
+                    b[1] = b[1].min(local_row);
+                    b[2] = b[2].max(lend);
+                    b[3] = b[3].max(local_row + 1);
+                    start = end;
+                }
+            }
+            for cell in cells {
+                let idx = tile(cell.row, cell.col);
+                counts[idx][1] += 1;
+                let lrow = rem_y(cell.row);
+                let lcol = rem_x(cell.col);
+                let b = &mut bounds[idx].0;
+                b[0] = b[0].min(lcol);
+                b[1] = b[1].min(lrow);
+                b[2] = b[2].max(lcol + 1);
+                b[3] = b[3].max(lrow + 1);
+            }
+            let mut piece_pos = [usize::MAX; 4];
+            for i in 0..num_tiles {
+                let count = counts[i];
+                let end = [next[0] + count[0], next[1] + count[1]];
+                if count != [0; 2] {
+                    let mut area = Sum::default();
+                    if span_pixels[i] > 0 {
+                        area.add(span_pixels[i] as f64);
+                    }
+                    cell_area[i] = area;
+                    piece_pos[i] = self.pieces.len();
+                    self.pieces.push(Piece {
+                        tile: tile_key(left + i % across, top + i / across),
+                        owner,
+                        spans: [next[0], end[0]],
+                        cells: [next[1], end[1]],
+                        bounds: bounds[i],
+                        area,
+                    });
+                }
+                counts[i] = next;
+                next = end;
+            }
+            let span = Span {
+                row: 0,
+                start: 0,
+                end: 0,
+            };
+            let cell = Cell {
+                row: 0,
+                col: 0,
+                fraction: 0.,
+            };
+            self.spans.resize(next[0] as usize, span);
+            self.cells.resize(next[1] as usize, cell);
+            for span in spans {
+                let mut start = span.start;
+                let row_tile = (div_y(span.row) - top) * across;
+                let local_row = rem_y(span.row);
+                while start < span.end {
+                    let column = div_x(start);
+                    let col_base = mul_x(column);
+                    let end = span.end.min(mul_x(column + 1));
+                    let at = &mut counts[row_tile + column - left][0];
+                    self.spans[*at as usize] = Span {
+                        row: local_row,
+                        start: start - col_base,
+                        end: end - col_base,
+                    };
+                    *at += 1;
+                    start = end;
+                }
+            }
+            for cell in cells {
+                let idx = tile(cell.row, cell.col);
+                let at = &mut counts[idx][1];
+                self.cells[*at as usize] = Cell {
+                    row: rem_y(cell.row),
+                    col: rem_x(cell.col),
+                    fraction: cell.fraction,
+                };
+                cell_area[idx].add(cell.fraction);
+                *at += 1;
+            }
+            for i in 0..num_tiles {
+                let pos = piece_pos[i];
+                if pos != usize::MAX {
+                    self.pieces[pos].area = cell_area[i];
+                }
+            }
+            return;
+        }
+
         self.counts.clear();
         self.counts.resize(num_tiles, [0; 2]);
         self.tile_span_pixels.clear();

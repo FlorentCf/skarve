@@ -1059,7 +1059,10 @@ fn compact_border_zones_and_multiband_skv_match_divided_bit_for_bit() {
     let rec128 = compile(
         &mem,
         path128.to_str().unwrap(),
-        &CompileOptions::default(),
+        &CompileOptions {
+            chunk_edge: 128,
+            ..CompileOptions::default()
+        },
         &cancel,
     )
     .unwrap();

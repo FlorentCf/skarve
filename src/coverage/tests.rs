@@ -1334,3 +1334,151 @@ fn distant_horizontal_step_does_not_erase_local_five_ulp_support() {
         "slanted 5-7 ULP edge across 2^22 row lost support: got={got} expected={expected}"
     );
 }
+
+#[test]
+fn dd_div_and_piece_contrib_match_exact_rational_and_symmetry() {
+    use num_rational::BigRational;
+    use num_traits::{Signed, ToPrimitive, Zero};
+
+    let to_rat = |d: Dd| -> BigRational {
+        BigRational::from_float(d.0).unwrap() + BigRational::from_float(d.1).unwrap()
+    };
+
+    // 1. Verify DWDivDW2 matches BigRational to >100 bits and is strictly odd under sign flips.
+    let vals = [
+        Dd::from(1.0),
+        Dd::from(3.0),
+        Dd::from(7.0),
+        Dd::sub_f64(10.0, 0.3),
+        Dd::sub_f64(1.0, 1e-15),
+        Dd::norm(1.0 / 3.0, 1e-17),
+        Dd::norm(12345.6789, -3.5e-13),
+        Dd::from(1e-12),
+        Dd::from(1e6),
+    ];
+    for &a in &vals {
+        for &b in &vals {
+            let q = a.div_mode::<false>(b);
+            assert_eq!((-a).div_mode::<false>(b), -q, "oddness in numerator failed");
+            assert_eq!(a.div_mode::<false>(-b), -q, "oddness in denominator failed");
+            assert_eq!((-a).div_mode::<false>(-b), q, "evenness failed");
+            let exact = to_rat(a) / to_rat(b);
+            let rel = ((to_rat(q) - &exact) / &exact).abs().to_f64().unwrap();
+            assert!(rel < 1e-30, "DWDivDW2 relative error too large: {rel:e}");
+        }
+    }
+
+    // 2. Verify piece_contrib_mode matches exact Green's-theorem integral across all 4 branches
+    //    (interior, spanning, left-entry triangle, right-exit trapezoid) and both signs.
+    let cases = [
+        (0.25, 0.75, 0.6),               // interior
+        (-1.3, 2.7, 1.0),                // full span across [0, 1]
+        (-2.4, 0.37, 0.8),               // enters left, ends inside (0, 1)
+        (0.63, 3.1, 0.9),                // starts inside (0, 1), exits right
+        (1.0 - 1e-14, 1.0 + 1e-14, 1.0), // tight cancellation near x = 1
+        (-1e-100, 1e-100, 1.0),          // extreme underflow guard on b^2
+    ];
+    let zero = BigRational::zero();
+    let one = BigRational::from_integer(1.into());
+    let half = BigRational::new(1.into(), 2.into());
+    for &(l, r, h_abs) in &cases {
+        let left = Dd::from(l);
+        let right = Dd::from(r);
+        let span = right - left;
+        let height = Dd::from(h_abs);
+        let scale = if r.ceil() > l.floor() + 1.0 {
+            height.div_mode::<false>(span)
+        } else {
+            Dd::ZERO
+        };
+        let p_pos = Piece {
+            left,
+            right,
+            height,
+            scale,
+        };
+        // Exact mirror across x = 0.5 with negative height.
+        let p_neg = Piece {
+            left: Dd::from(1.0) - right,
+            right: Dd::from(1.0) - left,
+            height: -height,
+            scale,
+        };
+        let got_pos = piece_contrib_mode::<false>(&p_pos, 0.0, 1.0, Dd::ZERO, Dd::ONE);
+        let got_neg = piece_contrib_mode::<false>(&p_neg, 0.0, 1.0, Dd::ZERO, Dd::ONE);
+        assert_eq!(
+            got_pos.to_f64().to_bits(),
+            got_neg.to_f64().to_bits(),
+            "mirror symmetry failed for ({l}, {r}, {h_abs})"
+        );
+        let lr = to_rat(left);
+        let rr = to_rat(right);
+        let hr = to_rat(height);
+        let exact = if lr >= zero && rr <= one {
+            &hr * (&lr + &rr) * &half
+        } else {
+            let from = if lr > zero { lr.clone() } else { zero.clone() };
+            let to = if rr < one { rr.clone() } else { one.clone() };
+            let num = (&from + &to) * &half * (&to - &from) + (&rr - &to);
+            &hr * num / (&rr - &lr)
+        };
+        let got_f = got_pos.to_f64();
+        let exp_f = exact.to_f64().unwrap();
+        assert!(
+            (got_f - exp_f).abs() <= 2.0 * f64::EPSILON * exp_f.abs().max(1e-300),
+            "piece_contrib mismatch for ({l}, {r}, {h_abs}): got={got_f:e} exp={exp_f:e}"
+        );
+    }
+
+    // 3. Verify rotated/tilted multi-row polygons match exact rational scan and remain split-invariant.
+    let cancel = AtomicBool::new(false);
+    let grid = Grid {
+        width: 64,
+        height: 64,
+        transform: [467_143.161, 100.0, 0.0, 5_711_353.869, 0.0, -100.0],
+        crs: "EPSG:32631".into(),
+    };
+    let cx = 467_143.161 + 3137.4;
+    let cy = 5_711_353.869 - 3182.7;
+    let mut ring = Vec::with_capacity(129);
+    for i in 0..128 {
+        let th = (i as f64) * std::f64::consts::TAU / 128.0;
+        ring.push(Coord {
+            x: cx + 2813.0 * th.cos(),
+            y: cy + 2813.0 * th.sin(),
+        });
+    }
+    ring.push(ring[0]);
+    let mut zone = Zone::default();
+    zone.world.push_ring(ring, 0, false);
+    zone.place(&grid, usize::MAX, &cancel).unwrap();
+    let mut scratch = Scratch::default();
+    let full = scan(&zone, &grid, zone.window, &mut scratch);
+    let mid_y = (zone.window[1] + zone.window[3]) / 2;
+    let top = scan(
+        &zone,
+        &grid,
+        [zone.window[0], zone.window[1], zone.window[2], mid_y],
+        &mut scratch,
+    );
+    let bot = scan(
+        &zone,
+        &grid,
+        [zone.window[0], mid_y, zone.window[2], zone.window[3]],
+        &mut scratch,
+    );
+    assert_eq!(full.len(), top.len() + bot.len());
+    for (k, v) in top.into_iter().chain(bot) {
+        assert_eq!(
+            full.get(&k).copied().map(f64::to_bits),
+            Some(v.to_bits()),
+            "split window mismatch at {k:?}"
+        );
+    }
+    let total: f64 = full.values().sum();
+    assert!(
+        zone.allows(total),
+        "circle sum {total} outside expected {:?}",
+        zone.expected
+    );
+}

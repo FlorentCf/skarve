@@ -124,6 +124,11 @@ impl Engine<'_> {
         if !tiling.divides(window) {
             return false;
         }
+        // Simple polygons (e.g. rectangles) scan per block cheaply; keeping them strictly
+        // block-divided preserves exact tile locality and zero cross-worker tile overlap.
+        if found.corners < 16 {
+            return true;
+        }
         // Remote queries stay strictly block-divided so concurrent workers do not fetch
         // overlapping border tiles across network range requests.
         if self.requests > 0 {
@@ -135,12 +140,18 @@ impl Engine<'_> {
             return true;
         }
         // When multiple workers run concurrently, WHOLE zones crossing tile borders can touch up
-        // to 4 tiles each; divide by block if a single tile's band footprint exceeds KEPT_BYTES/4
-        // so concurrent workers own disjoint tiles and do not thrash the local tile cache.
-        if self.workers > 1
-            && bands.saturating_mul(tiling.tile_bytes(self.query.source)) > KEPT_BYTES / 4
-        {
-            return true;
+        // to 4 tiles each; divide by block if a single tile's decoded footprint (including all
+        // bands inside a pixel-interleaved chunk) exceeds KEPT_BYTES/4 so concurrent workers own
+        // disjoint tiles and do not thrash the local tile cache.
+        if self.workers > 1 {
+            let source = self.query.source;
+            let footprint = source
+                .scan_chunks()
+                .bytes
+                .max(bands.saturating_mul(tiling.tile_bytes(source)));
+            if footprint > KEPT_BYTES / 4 {
+                return true;
+            }
         }
         // Only keep compact zones (at most one block wide/tall, touching at most a 2x2 tile
         // corner) WHOLE when they comfortably fit within per-worker pixel and state budgets.
@@ -697,6 +708,13 @@ impl<'a> Batch<'a> {
         };
         let keep_blocks_whole = is_local && distinct_blocks >= (self.engine.workers * 2) as u64;
         let skew_cap = (total / (self.engine.workers.max(1) as u64 * 2)).max(enough);
+        let has_whole_crossing = is_local
+            && jobs.iter().any(|job| {
+                job.block == WHOLE
+                    && self
+                        .tiling
+                        .divides(self.survey.found[job.zone as usize].window())
+            });
         let (mut tasks, mut first, mut sum) = (Vec::new(), 0, 0);
         for (i, job) in jobs.iter().enumerate() {
             sum += effort(job);
@@ -709,9 +727,11 @@ impl<'a> Batch<'a> {
                 block_end || (self.keeps_chunks && (!keep_blocks_whole || sum >= skew_cap));
             if (sum >= enough && can_end) || next.is_none() {
                 let range = first..i + 1;
+                let multi_task = range.start > 0 || range.end < jobs.len();
                 let split_block = is_local
-                    && ((range.start > 0
-                        && block(&jobs[range.start - 1]) == block(&jobs[range.start]))
+                    && ((has_whole_crossing && multi_task)
+                        || (range.start > 0
+                            && block(&jobs[range.start - 1]) == block(&jobs[range.start]))
                         || (range.end < jobs.len()
                             && block(&jobs[range.end]) == block(&jobs[range.end - 1])));
                 tasks.extend((0..self.groups.len()).map(|group| Task {
@@ -951,8 +971,12 @@ impl<'a> Worker<'a> {
                 let mut has_full = false;
                 let mut partial_bounds = Bounds::NOTHING;
                 for piece in tile_pieces {
-                    let (spans, cells) = self.pixels.of(piece);
-                    let full = covers_full_tile(spans, cells, tile_window[2], tile_window[3]);
+                    let full = piece.cells[0] == piece.cells[1]
+                        && piece.bounds.0 == [0, 0, tile_window[2], tile_window[3]]
+                        && {
+                            let (spans, cells) = self.pixels.of(piece);
+                            covers_full_tile(spans, cells, tile_window[2], tile_window[3])
+                        };
                     is_full.push(full);
                     if full {
                         has_full = true;
