@@ -6,7 +6,7 @@
     "configurations": 9405,
     "registered": 306,
     "regenerated": 134,
-    "relative_links": 2871,
+    "relative_links": 2873,
     "printed_intervals": 334,
     "replacement": {
       "stage": "evaluation",
@@ -4706,16 +4706,16 @@
       "sha256": "3f688aa8c00b5c54870312e2177fadc89a90c4ed3e15a16e435b73d289b0a2d8"
     },
     "public_review.py": {
-      "bytes": 10859,
-      "sha256": "abbf1d211ee5d9454310d0cee7082d01026485352d5b0fe8b5e8aae7a0697de1"
+      "bytes": 10968,
+      "sha256": "362795fc0c203974f203d70f498c800d24e71a6a615e3cad7bb99fcda8fc708c"
     },
     "public_scale.py": {
       "bytes": 9708,
       "sha256": "fad6d23b6faf34b6268e7486c7707465b81ff288d54e06107c74a7f00e1fd94a"
     },
     "public_study.sh": {
-      "bytes": 28506,
-      "sha256": "24778037c567852d90881343c89deb8ea064716eabcbfb8e6fc1fe4ec1670cd6"
+      "bytes": 28649,
+      "sha256": "53f8f1b755dec3e1741202cba288cb33f1cd5d66f422eabe75d269ce9fbbe3c6"
     },
     "rank_api.R": {
       "bytes": 1494,
@@ -6694,8 +6694,8 @@
       "sha256": "7c35264b4552cc1ea8896bda89ba15501e045d2e303ca18532e8d09a422e2495"
     },
     "round2/final/v060/subset/retest/METHODS.md": {
-      "bytes": 10304,
-      "sha256": "b6850858c536bfda610723c887bd553011dd4c87f353ff971ba75f6562d12478"
+      "bytes": 10671,
+      "sha256": "7a5190ea99065d0e4d4f42a28ab1cfcfe8a7e33f78de9478ebf46e220d7947da"
     },
     "round2/final/v060/subset/retest/PLAN.md": {
       "bytes": 3520,
@@ -7373,6 +7373,10 @@
       "bytes": 9197,
       "sha256": "eb480e8f62babf3b3c825eb027c1ed00ac51bc260fc70974f03e42d76cd47478"
     },
+    "round2/final/v060/subset/retest/record_fixed.py": {
+      "bytes": 996,
+      "sha256": "191da52fdeaac060d7996e470f4befe57ebfbdd0c9d0454484eb4184801ce63c"
+    },
     "round2/final/v060/subset/retest/replay_retest.py": {
       "bytes": 7323,
       "sha256": "7cda189d0e286f2b1e68a311e3e2137dbe6b3905c55b8b1dafe9aac43ff5bd03"
@@ -7486,8 +7490,8 @@
       "sha256": "f049127b9329fa2a1af6e1d410bdc18415755648d084677467757bf77effbcfa"
     },
     "round2/final/v060/subset/retest/test_retest.py": {
-      "bytes": 7235,
-      "sha256": "bd9dd2f2fe6f7d4754b97c712ebe20d90c5a6d6d4b7294d08ed7e89c268320d2"
+      "bytes": 9659,
+      "sha256": "591d72aec3d2f7b68378ed590d6a6352409337644563280eb6f90fdc755d1cab"
     },
     "round2/final/v060/subset/retest/wire.py": {
       "bytes": 2886,

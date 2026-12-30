@@ -539,7 +539,9 @@ case "$1" in
         if [[ $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             recorder="$root/round2/final/v060/record060.py"
         fi
-        if [[ $CANDIDATE == "$retest_sha" && ( $STUDY == remote-repeat || $STUDY == remote-128 ) ]]; then
+        if [[ $CANDIDATE == "$retest_sha" && $STUDY == remote-128 ]]; then
+            "$py" -B "$subset/retest/record_fixed.py" "$retest" "$work" "$PWD/scratch/locked"
+        elif [[ $CANDIDATE == "$retest_sha" && $STUDY == remote-repeat ]]; then
             "$py" -B "$retest/driver.py" record "$work" "$PWD/scratch/locked"
         elif [[ $CANDIDATE == "$subset_sha" && $STUDY == remote-repeat ]]; then
             "$py" -B "$subset/run516.py" record "$work" "$PWD/scratch/locked"

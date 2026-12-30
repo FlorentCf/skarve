@@ -39,8 +39,10 @@ EXPERIMENTS=("fresh-grid-a","fresh-grid-b","spans-check","fresh-direct-a","fresh
 # Keep the round-two single-library roster stable. The release-specific recorder
 # adds its two HTTP studies only for that evaluation. Both use the same receipt checks.
 PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("round-identity","round-step","round-orthogonal")
-RELEASE_HTTP=("remote060","remote-repeat","remote-128")
-ALL_PROBES=PROBE_STUDIES+RELEASE_HTTP
+RELEASE_HTTP=("remote060","remote-repeat")
+# A later retest added an explicit 128-pixel control to the automatic HTTP study.
+RETEST_HTTP=("remote-128",)
+ALL_PROBES=PROBE_STUDIES+RELEASE_HTTP+RETEST_HTTP
 
 
 def digest(b):

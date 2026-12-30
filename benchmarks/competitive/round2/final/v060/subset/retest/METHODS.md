@@ -4,6 +4,8 @@
 
 ## Check the archived measurements offline
 
+The [fixed-edge recorder](record_fixed.py) keeps `remote-128` separate from the two original HTTP probes on `6f90496`. The shared reader accepts all three studies. Archived measurements retain their original driver revisions and receipts. [The offline tests](test_retest.py) verify the fixed-edge receipt, isolated writer and restoration of the original probe list.
+
 Use the full history of `codex/competitive-evaluation` with LF line endings and the candidate and ancestor Git objects present. Use Python 3.12 or later. These commands start in the repository root. They neither build nor call Skarve.
 
 ```sh

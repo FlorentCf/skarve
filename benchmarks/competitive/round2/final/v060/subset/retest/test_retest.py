@@ -148,5 +148,50 @@ class Decision(unittest.TestCase):
         self.assertEqual(check("resolved")["issues"],["unresolved"])
 
 
+class HttpRoster(unittest.TestCase):
+    def test_fixed_edge_uses_a_separate_receipt(self):
+        import contextlib
+        import io
+        import os
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        import public_record
+        import public_review as review
+        import record_fixed
+
+        self.assertEqual(review.RELEASE_HTTP,("remote060","remote-repeat"))
+        self.assertEqual(review.RETEST_HTTP,("remote-128",))
+        self.assertEqual(len(review.ALL_PROBES),len(set(review.ALL_PROBES)))
+        tag, = review.RETEST_HTTP
+        folder = revision.HERE/"public"/tag
+        actual = gates.read_json(folder/"receipt.json")
+        payload = review.read_artifact(folder,actual["run"],revision.SHA)
+        self.assertEqual(set(payload),{"receipt.json","probes.json"})
+        env = dict(STUDY=tag,ENGINE_SHA=revision.SHA,GITHUB_SHA="a"*40,
+                   GITHUB_RUN_ID="1",GITHUB_RUN_ATTEMPT="1")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,env):
+            work = Path(tmp)
+            binary = work/"engine/target/release"
+            binary.mkdir(parents=True)
+            for name in ("libraster_engine.so","skarve"):
+                (binary/name).write_text("test marker")
+            (work/"engine.sha").write_text(revision.SHA)
+            (work/"probes.json").write_text('{"sample":true}')
+            with patch.object(public_record.subprocess,"check_output",
+                              side_effect=["a"*40,"rustc test"]), contextlib.redirect_stdout(io.StringIO()):
+                record_fixed.record(work,work/"output",revision.SHA)
+            copy = review.read_artifact(work/"output",1,revision.SHA)
+            self.assertEqual(copy["probes.json"],(work/"probes.json").read_text())
+            self.assertEqual(public_record.PROBE_STUDIES,review.PROBE_STUDIES)
+            with self.assertRaises(ValueError):
+                record_fixed.record(work,work/"other",revision.BASE)
+            with patch.dict(os.environ,STUDY="remote-repeat"),self.assertRaises(ValueError):
+                record_fixed.record(work,work/"other",revision.SHA)
+            with patch.object(public_record,"record",side_effect=RuntimeError),self.assertRaises(RuntimeError):
+                record_fixed.record(work,work/"other",revision.SHA)
+            self.assertEqual(public_record.PROBE_STUDIES,review.PROBE_STUDIES)
+
+
 if __name__=="__main__":
     unittest.main()
