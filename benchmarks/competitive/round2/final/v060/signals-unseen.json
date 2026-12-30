@@ -1,0 +1,58 @@
+[
+  {
+    "case": "smooth",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "delta256"
+  },
+  {
+    "case": "smooth",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "band256"
+  },
+  {
+    "case": "noise",
+    "shape": "all",
+    "cpus": 4,
+    "method": "default",
+    "reference": "auto"
+  },
+  {
+    "case": "noise",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "byte",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "delta128"
+  },
+  {
+    "case": "byte",
+    "shape": "first",
+    "cpus": 1,
+    "method": "default",
+    "reference": "delta128"
+  },
+  {
+    "case": "byte",
+    "shape": "spread",
+    "cpus": 1,
+    "method": "default",
+    "reference": "delta128"
+  },
+  {
+    "case": "noise",
+    "shape": "spread",
+    "cpus": 1,
+    "method": "direct",
+    "reference": "rc-direct"
+  }
+]

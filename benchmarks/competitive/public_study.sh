@@ -21,11 +21,11 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
-    layout-known|layout-belgium|layout-unseen)
+    layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen)
         test "$CANDIDATE" = "$release_sha"
         components=(py engine)
-        if [[ $STUDY == layout-belgium ]]; then components+=(gdal); fi
-        if [[ $STUDY != layout-unseen ]]; then reference=(landsat weather stack); fi
+        if [[ $STUDY == layout-belgium || $STUDY == fresh-belgium ]]; then components+=(gdal); fi
+        if [[ $STUDY != layout-unseen && $STUDY != fresh-unseen ]]; then reference=(landsat weather stack); fi
         series=()
         ;;
     final-admin)
@@ -273,7 +273,7 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == layout-* || $STUDY == surface060 ]]; then
+        if [[ $STUDY == layout-* || $STUDY == fresh-* || $STUDY == surface060 ]]; then
             phase="build the approved layout control"
             CANDIDATE="$final_sha" bash "$root/env/install.sh" "$work/previous" engine
         elif [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
@@ -353,13 +353,13 @@ case "$1" in
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
-        if [[ $STUDY == next-unseen || $STUDY == layout-unseen ]]; then
+        if [[ $STUDY == next-unseen || $STUDY == layout-unseen || $STUDY == fresh-unseen ]]; then
             echo "Transfer grids and answers generated together on this worker"
             exit 0
         fi
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == bands || $STUDY == layout-belgium || $STUDY == next-belgium || $STUDY == next-positions ]]; then
+        if [[ $STUDY == bands || $STUDY == layout-belgium || $STUDY == fresh-belgium || $STUDY == next-belgium || $STUDY == next-positions ]]; then
             phase="reproduce Belgium's two original rasters and three all-band references"
             base="$work/brussels"
             mkdir -p "$base"
@@ -396,6 +396,9 @@ case "$1" in
             if [[ $STUDY == remote-repeat ]]; then probe=remote060; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/final/v060/$probe.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == fresh-* ]]; then
+            phase="repeat slower pairs on fresh processes"
+            "$py" -B "$root/round2/final/v060/replicate060.py" "$work" "$work/probes.json"
         elif [[ $STUDY == layout-* ]]; then
             phase="paired automatic SKV selection"
             "$py" -B "$root/round2/final/v060/layout060.py" "$work" "$work/probes.json"

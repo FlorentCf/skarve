@@ -1,0 +1,10 @@
+# Confirming slower timings on new processes
+
+The first [unseen-stack study](https://github.com/FlorentCf/skarve/actions/runs/52649811362) showed eight paired medians over 5% slower. One of these was for Direct on noise, spread bands, one CPU. Its 61 rounds use just one long-lived process per engine. They do not measure variation between fresh processes.
+
+Before dispatching the follow-up, fix the selection and analysis below. Apply the same rule to the Belgian and known panels, which are still running. No change to the original study, costs or confidence intervals.
+
+1. Take every initial default comparison and Direct comparison with a median reference / candidate time ratio strictly below 20/21. Keep the original settings and references. Publish the exact selection before each run. Include fixed recipes even if they are a different choice from the default.
+2. On another public worker, run 21 independent process pairs per selected cell, one excluded warm-up and nine timed pairs per launch. Alternate which process launches first. Shuffle job and query order deterministically. Keep the same data, oracle, clocks, worker affinity and measurement boundary. Where applicable take the third of three verified SKV files for each recipe on the worker.
+3. Give each launch one vote, the median of its nine paired ratios. Report the median of 21 launch medians and two-sided exact sign intervals, both pointwise and Bonferroni-adjusted for the number of selected comparisons across all panels. Retain all original measurements. Never combine raw times across machines.
+4. Distinguish a reproducible loss to the previous binary from an alternate recipe beating the default. Flag persistent regressions against the previous engine and retain uncertain signals. A confirmed fresh-process loss versus the previous engine or the same resolved explicit layout requires investigation before sign-off. Fixed alternatives that win on individual selections remain documented trade-offs. Keep the original admin gate unchanged.
