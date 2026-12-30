@@ -100,5 +100,53 @@ class Protocol(unittest.TestCase):
             decide(good,good,good[1:])
 
 
+class Decision(unittest.TestCase):
+    def test_intervals(self):
+        from audit_pairs import estimate
+        for n,m,rank in [(63,4,22),(63,8,21),(21,24,4),(61,3,21)]:
+            data = [Q(i,100) for i in range(1,n+1)]
+            _,a,b,_ = estimate(data,m)
+            self.assertEqual((a,b),(data[rank-1],data[-rank]))
+        for x,result in [(Q(20,21),"equivalent"),(Q(21,20),"equivalent"),
+                         (Q(19,20),"loss"),(Q(106,100),"win")]:
+            self.assertEqual(estimate([x]*63,8)[3],result)
+
+    def test_layout_failure_is_separate(self):
+        from stability_retest import annotate
+        def comparison(ref,actual="band256",result="loss"):
+            return dict(case="byte",shape="spread",cpus=1,target=actual,reference=ref,result=result)
+        screen = [comparison("rc-skv"),comparison("band256"),comparison("delta128"),
+                  comparison("auto"),comparison("delta256","delta256","equivalent")]
+        index = [dict(paired.entry(r),blocks=r["reference"]=="auto") for r in screen]
+        table = {"blocking_comparisons":1}
+        annotate(index,screen,table)
+        self.assertEqual([x["first_blocks"] for x in index],[True,True,False,False,False])
+        self.assertEqual([x["repeat_blocks"] for x in index],[False,False,False,True,False])
+        self.assertEqual(table,dict(blocking_comparisons=3,first_blocking=2,repeat_blocking=1))
+
+    def test_source_can_block_without_trial_errors(self):
+        import replay_retest as replay
+        from unittest.mock import patch
+        controls = dict(locked={},extra={},api={},remote={},errors=[])
+        stores = dict(cleared=4,issues=[])
+        targets = dict(cleared=8,issues=[])
+        screens = {k:dict(issues=[]) for k in ("direct","grid")}
+        core = dict(issues=[],admin_slower_over_5=[])
+        def check(status):
+            src = dict(status=status,issue="review")
+            with patch.object(replay.prior,"decide",return_value=core):
+                return replay.decide(controls,{},{},{},{},stores,targets,screens,
+                                     {"blocking_comparisons":0},src)
+        self.assertEqual(check("resolved")["verdict"],"GO")
+        self.assertEqual(check("open")["verdict"],"HOLD")
+        self.assertEqual(check("open")["issues"],["review"])
+        screens["grid"]["issues"].append("both workers")
+        self.assertEqual(check("resolved")["verdict"],"HOLD")
+        self.assertEqual(check("open")["issues"],["both workers","review"])
+        screens["grid"]["issues"].clear()
+        targets.update(cleared=7,issues=["unresolved"])
+        self.assertEqual(check("resolved")["issues"],["unresolved"])
+
+
 if __name__=="__main__":
     unittest.main()
