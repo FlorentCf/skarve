@@ -1,0 +1,27 @@
+{
+  "artifacts": [],
+  "conclusion": "success",
+  "created_at": "2026-12-30T17:04:10Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "c27955f75040036d4946aade3d65b3c0034676c9",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52798235926",
+  "id": 52798235926,
+  "jobs": [
+    {
+      "completed_at": "2026-12-30T17:04:43Z",
+      "conclusion": "success",
+      "id": 163428747657,
+      "name": "study-review (0)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 35, \"part\": 0, \"parts\": 1, \"receipt\": \"b03895bfc2faa3c39235f265a38a74bd7a8ca22b86af29a6ac97b8a1388a3b1c\", \"records\": 0, \"sha256\": \"15625d47a9902c8948cea28067945b7c36acb0f9b395b3e6a9541ef276683d10\", \"source\": 52794856781, \"study\": \"fresh-stores-b\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:04:15Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "updated_at": "2026-12-30T17:04:44Z"
+}
