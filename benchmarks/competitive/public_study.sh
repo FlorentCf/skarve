@@ -17,6 +17,10 @@ subset_sha=516d5cc6d4847370806bf7aececb871689ce5e3e
 subset="$root/round2/final/v060/subset"
 retest_sha=8a91b079d5c5652b2430c2292e8ede65ce8dfb0c
 retest="$subset/retest"
+if [[ $CANDIDATE == 755a6a7d59b70385e6618553d69f1fdd4265665d ]]; then
+    retest_sha=$CANDIDATE
+    retest="$retest/cursor"
+fi
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in

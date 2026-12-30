@@ -1,0 +1,58 @@
+[
+  {
+    "case": "byte",
+    "shape": "last",
+    "cpus": 1,
+    "method": "direct",
+    "reference": "rc-direct"
+  },
+  {
+    "case": "byte",
+    "shape": "spread",
+    "cpus": 4,
+    "method": "direct",
+    "reference": "rc-direct"
+  },
+  {
+    "case": "noise",
+    "shape": "all",
+    "cpus": 1,
+    "method": "direct",
+    "reference": "rc-direct"
+  },
+  {
+    "case": "noise",
+    "shape": "all",
+    "cpus": 4,
+    "method": "direct",
+    "reference": "rc-direct"
+  },
+  {
+    "case": "noise",
+    "shape": "first",
+    "cpus": 4,
+    "method": "direct",
+    "reference": "rc-direct"
+  },
+  {
+    "case": "noise",
+    "shape": "spread",
+    "cpus": 4,
+    "method": "direct",
+    "reference": "rc-direct"
+  },
+  {
+    "case": "smooth",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "noise",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  }
+]

@@ -1,0 +1,44 @@
+[
+  {
+    "case": "brussels_20_stores",
+    "shape": "last",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "brussels_20_stores",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "brussels_20_stores",
+    "shape": "first",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "brussels_20_stores",
+    "shape": "spread",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "brussels_20_stores",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "brussels_20_stores",
+    "shape": "all",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  }
+]
