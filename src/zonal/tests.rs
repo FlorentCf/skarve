@@ -1013,3 +1013,141 @@ fn extrema_center_coords_work_on_rotated_grids_and_break_ties_deterministically(
     assert_eq!(row[4], exp_max_x);
     assert_eq!(row[5], exp_max_y);
 }
+
+#[test]
+fn compact_border_zones_and_multiband_skv_match_divided_bit_for_bit() {
+    use crate::{
+        memory_source::{MemoryBandInput, MemoryRasterSource, MemoryStorage},
+        model::Grid,
+        skv::{CompileOptions, SkvSource, compile},
+        source::{RawScalarType, SourceSpec},
+    };
+    use std::sync::Arc;
+
+    let cancel = AtomicBool::new(false);
+    let (w, h, n_bands) = (300usize, 300usize, 20usize);
+    let grid = Grid {
+        width: w,
+        height: h,
+        transform: [0.0, 1.0, 0.0, h as f64, 0.0, -1.0],
+        crs: "EPSG:3857".into(),
+    };
+    let mut band_inputs = Vec::with_capacity(n_bands);
+    for b in 0..n_bands {
+        let mut bytes = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let v = ((x * 7 + y * 13 + b * 19) % 1009) as f32 * 0.25 - 10.0;
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        band_inputs.push(MemoryBandInput {
+            scalar_type: RawScalarType::Float32,
+            samples_le: MemoryStorage::Owned(Arc::from(bytes)),
+            mask: None,
+            nodata: None,
+            scale: 1.0,
+            offset: 0.0,
+            unit: None,
+            description: String::new(),
+        });
+    }
+    let mem = MemoryRasterSource::new(grid, band_inputs, false).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path128 = dir.path().join("auto128.skv");
+    let path256 = dir.path().join("fixed256.skv");
+    let rec128 = compile(
+        &mem,
+        path128.to_str().unwrap(),
+        &CompileOptions::default(),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(rec128["chunk_edge"], 128);
+    let rec256 = compile(
+        &mem,
+        path256.to_str().unwrap(),
+        &CompileOptions {
+            chunk_edge: 256,
+            ..CompileOptions::default()
+        },
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(rec256["chunk_edge"], 256);
+
+    let open_skv = |p: &std::path::Path| -> SkvSource {
+        let spec: SourceSpec = serde_json::from_value(json!({
+            "location": p.to_str().unwrap(),
+            "format": "skv",
+        }))
+        .unwrap();
+        SkvSource::open(&spec, &cancel).unwrap()
+    };
+    let skv128 = open_skv(&path128);
+    let skv256 = open_skv(&path256);
+
+    // 48 overlapping compact polygons straddling x/y = 128 and 256 tile borders.
+    let mut zones = Vec::with_capacity(48);
+    for row in 0..6 {
+        for col in 0..8 {
+            let cx = 96.25 + col as f64 * 24.5;
+            let cy = 96.75 + row as f64 * 29.5;
+            let r = 18.4;
+            let mut ring = Vec::with_capacity(17);
+            for k in 0..16 {
+                let ang = std::f64::consts::TAU * (k as f64) / 16.0;
+                ring.push([cx + r * ang.cos(), cy + r * ang.sin()]);
+            }
+            ring.push(ring[0]);
+            zones.push(json!({"type": "Polygon", "coordinates": [ring]}));
+        }
+    }
+
+    let stats = parse(&["sum", "mean", "min", "max", "var", "median"]);
+    for bands in [
+        vec![19],
+        vec![0, 1, 2, 3],
+        vec![19, 0, 13, 6],
+        (0..20).collect(),
+    ] {
+        let run_case = |src: &SharedSource, threads: usize, limits: Limits| {
+            let q = Query {
+                source: src,
+                zones: &zones,
+                crs: "EPSG:3857",
+                reproject: false,
+                bands: bands.clone(),
+                weights: Weighting::None,
+                nodata: Vec::new(),
+                statistics: stats.clone(),
+                invalid: Invalid::Error,
+                threads: Some(threads),
+                cancel: &cancel,
+            };
+            run_with(&q, limits).unwrap()
+        };
+        let t256_tight = run_case(&skv256, 1, TIGHT);
+        let t256_1 = run_case(&skv256, 1, LIMITS);
+        let t256_4 = run_case(&skv256, 4, LIMITS);
+        assert_eq!(bits(&t256_1), bits(&t256_tight));
+        assert_eq!(bits(&t256_4), bits(&t256_tight));
+
+        let t128_tight = run_case(&skv128, 1, TIGHT);
+        let t128_1 = run_case(&skv128, 1, LIMITS);
+        let t128_4 = run_case(&skv128, 4, LIMITS);
+        let t128_4_tight = run_case(&skv128, 4, TIGHT);
+        assert_eq!(bits(&t128_1), bits(&t128_tight));
+        assert_eq!(bits(&t128_4), bits(&t128_tight));
+        assert_eq!(bits(&t128_4_tight), bits(&t128_tight));
+
+        let (r128, r256) = (rows(&t128_4), rows(&t256_tight));
+        assert_eq!(r128.len(), r256.len());
+        for (a_row, b_row) in r128.iter().zip(&r256) {
+            for (&a, &b) in a_row.iter().zip(b_row) {
+                let tol = 1e-12 * a.abs().max(b.abs()).max(1.0);
+                assert!((a - b).abs() <= tol, "128 vs 256 mismatch: {a} vs {b}");
+            }
+        }
+    }
+}

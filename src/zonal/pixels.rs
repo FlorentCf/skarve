@@ -148,7 +148,7 @@ impl Pixels {
         let (left, top) = (window[0] / width, window[1] / height);
         let (right, bottom) = ((window[2] - 1) / width, (window[3] - 1) / height);
         let Covered { spans, cells } = covered;
-        let mut next = [self.spans.len() as u32, self.cells.len() as u32];
+        let next = [self.spans.len() as u32, self.cells.len() as u32];
         if (left, top) == (right, bottom) {
             let (x, y) = (left * width, top * height);
             let mut b = [usize::MAX, usize::MAX, 0, 0];
@@ -195,10 +195,74 @@ impl Pixels {
             return;
         }
 
+        if width.is_power_of_two() && height.is_power_of_two() {
+            let (sx, sy) = (width.trailing_zeros(), height.trailing_zeros());
+            let (mx, my) = (width - 1, height - 1);
+            self.add_multi(
+                spans,
+                cells,
+                left,
+                top,
+                right,
+                bottom,
+                owner,
+                next,
+                #[inline(always)]
+                |v| v >> sx,
+                #[inline(always)]
+                |v| v & mx,
+                #[inline(always)]
+                |v| v << sx,
+                #[inline(always)]
+                |v| v >> sy,
+                #[inline(always)]
+                |v| v & my,
+            );
+        } else {
+            self.add_multi(
+                spans,
+                cells,
+                left,
+                top,
+                right,
+                bottom,
+                owner,
+                next,
+                #[inline(always)]
+                |v| v / width,
+                #[inline(always)]
+                |v| v % width,
+                #[inline(always)]
+                |v| v * width,
+                #[inline(always)]
+                |v| v / height,
+                #[inline(always)]
+                |v| v % height,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn add_multi(
+        &mut self,
+        spans: &[Span],
+        cells: &[Cell],
+        left: usize,
+        top: usize,
+        right: usize,
+        bottom: usize,
+        owner: u32,
+        mut next: [u32; 2],
+        div_x: impl Fn(usize) -> usize,
+        rem_x: impl Fn(usize) -> usize,
+        mul_x: impl Fn(usize) -> usize,
+        div_y: impl Fn(usize) -> usize,
+        rem_y: impl Fn(usize) -> usize,
+    ) {
         // Count the entries of each tile first, to know where each entry goes.
         let across = right - left + 1;
-        let tile =
-            |row: usize, column: usize| (row / height - top) * across + column / width - left;
+        let tile = |row: usize, column: usize| (div_y(row) - top) * across + div_x(column) - left;
         let num_tiles = across * (bottom - top + 1);
         self.counts.clear();
         self.counts.resize(num_tiles, [0; 2]);
@@ -211,14 +275,16 @@ impl Pixels {
 
         for span in spans {
             let mut start = span.start;
-            let local_row = span.row % height;
+            let row_tile = (div_y(span.row) - top) * across;
+            let local_row = rem_y(span.row);
             while start < span.end {
-                let column = start / width;
-                let end = span.end.min((column + 1) * width);
-                let idx = tile(span.row, start);
+                let column = div_x(start);
+                let col_base = mul_x(column);
+                let end = span.end.min(mul_x(column + 1));
+                let idx = row_tile + column - left;
                 self.counts[idx][0] += 1;
-                let lstart = start - column * width;
-                let lend = end - column * width;
+                let lstart = start - col_base;
+                let lend = end - col_base;
                 self.tile_span_pixels[idx] += lend - lstart;
                 let b = &mut self.tile_bounds[idx].0;
                 b[0] = b[0].min(lstart);
@@ -231,8 +297,8 @@ impl Pixels {
         for cell in cells {
             let idx = tile(cell.row, cell.col);
             self.counts[idx][1] += 1;
-            let lrow = cell.row % height;
-            let lcol = cell.col % width;
+            let lrow = rem_y(cell.row);
+            let lcol = rem_x(cell.col);
             let b = &mut self.tile_bounds[idx].0;
             b[0] = b[0].min(lcol);
             b[1] = b[1].min(lrow);
@@ -274,14 +340,17 @@ impl Pixels {
         self.cells.resize(next[1] as usize, cell);
         for span in spans {
             let mut start = span.start;
+            let row_tile = (div_y(span.row) - top) * across;
+            let local_row = rem_y(span.row);
             while start < span.end {
-                let column = start / width;
-                let end = span.end.min((column + 1) * width);
-                let at = &mut self.counts[tile(span.row, start)][0];
+                let column = div_x(start);
+                let col_base = mul_x(column);
+                let end = span.end.min(mul_x(column + 1));
+                let at = &mut self.counts[row_tile + column - left][0];
                 self.spans[*at as usize] = Span {
-                    row: span.row % height,
-                    start: start - column * width,
-                    end: end - column * width,
+                    row: local_row,
+                    start: start - col_base,
+                    end: end - col_base,
                 };
                 *at += 1;
                 start = end;
@@ -291,8 +360,8 @@ impl Pixels {
             let idx = tile(cell.row, cell.col);
             let at = &mut self.counts[idx][1];
             self.cells[*at as usize] = Cell {
-                row: cell.row % height,
-                col: cell.col % width,
+                row: rem_y(cell.row),
+                col: rem_x(cell.col),
                 fraction: cell.fraction,
             };
             self.tile_cell_area[idx].add(cell.fraction);

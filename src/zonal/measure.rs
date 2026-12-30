@@ -111,6 +111,55 @@ impl Engine<'_> {
         parts * (size_of::<Option<State>>() + more) as u64 + values * bytes
     }
 
+    /// Whether a zone crossing block boundaries should be split into per-block [`Divided`] jobs
+    /// rather than scanned once as a `WHOLE` job.
+    fn should_divide(
+        &self,
+        tiling: &Tiling,
+        found: &super::survey::Found,
+        order_len: usize,
+        bands: usize,
+    ) -> bool {
+        let window = found.window();
+        if !tiling.divides(window) {
+            return false;
+        }
+        // Remote queries stay strictly block-divided so concurrent workers do not fetch
+        // overlapping border tiles across network range requests.
+        if self.requests > 0 {
+            return true;
+        }
+        // Keep few-zone multi-core queries block-divided so a single zone straddling blocks
+        // can parallelize across cores.
+        if self.workers > 1 && order_len < self.workers.saturating_mul(4) {
+            return true;
+        }
+        // When multiple workers run concurrently, WHOLE zones crossing tile borders can touch up
+        // to 4 tiles each; divide by block if a single tile's band footprint exceeds KEPT_BYTES/4
+        // so concurrent workers own disjoint tiles and do not thrash the local tile cache.
+        if self.workers > 1
+            && bands.saturating_mul(tiling.tile_bytes(self.query.source)) > KEPT_BYTES / 4
+        {
+            return true;
+        }
+        // Only keep compact zones (at most one block wide/tall, touching at most a 2x2 tile
+        // corner) WHOLE when they comfortably fit within per-worker pixel and state budgets.
+        let [bw, bh] = tiling.block();
+        let w = window[2].saturating_sub(window[0]);
+        let h = window[3].saturating_sub(window[1]);
+        let tiles = tiling.tiles(window);
+        if w > bw || h > bh || tiles > 4 {
+            return true;
+        }
+        let workers = self.workers.max(1);
+        let most_bytes = self.limits.worker.min(self.limits.workers / workers as u64);
+        let most_entries = (self.limits.entries * self.threads.min(workers) / workers) as u64;
+        let state_bytes = self
+            .state_bytes(found.pixels(), tiles)
+            .saturating_mul(bands as u64);
+        found.pixels() > most_entries / 4 || state_bytes > most_bytes / 4
+    }
+
     /// Compute the statistics of all zones of a survey.
     pub(super) fn measure(&self, survey: &Survey) -> Result<()> {
         let limits = &self.limits;
@@ -156,10 +205,10 @@ impl Engine<'_> {
             let (mut corners, mut bytes) = (0, 0);
             let end = rest.iter().position(|&(_, position)| {
                 let found = &survey.found[position as usize];
-                let window = found.window();
-                if !blocks.divides(window) {
+                if !self.should_divide(&blocks, found, rest.len(), at_once) {
                     return false;
                 }
+                let window = found.window();
                 corners += u64::from(found.corners);
                 bytes += self.state_bytes(found.pixels(), blocks.tiles(window)) * at_once as u64;
                 corners > limits.corners || bytes > limits.states
@@ -470,7 +519,12 @@ impl<'a> Batch<'a> {
         let mut jobs = Vec::with_capacity(order.len());
         let mut divided = Vec::new();
         for &(key, zone) in order {
-            if tiling.divides(window(zone)) {
+            if engine.should_divide(
+                &tiling,
+                &survey.found[zone as usize],
+                order.len(),
+                bands.len(),
+            ) {
                 divided.push(zone);
             } else {
                 jobs.push(Job {
@@ -480,59 +534,80 @@ impl<'a> Batch<'a> {
                 });
             }
         }
-        let placed = parallel::map_with(
-            engine.threads,
-            divided.len(),
-            engine.query.cancel,
-            || Ok((Reader::new(engine)?, Scratch::default())),
-            |(reader, scratch), i| {
-                let pos = divided[i] as usize;
-                let zone = if let Some(cached) = survey.placed.get(pos).and_then(Option::as_ref) {
-                    Arc::clone(cached)
-                } else {
-                    reader.read_again(survey, pos)?;
-                    let mut zone = std::mem::take(&mut reader.zone);
-                    zone.shrink();
-                    Arc::new(zone)
-                };
-                let blocks = tiling.blocks_of(&zone, scratch);
-                Ok((Divided::new(divided[i], zone, blocks.len()), blocks))
-            },
-        )?;
-        let mut zones = Vec::with_capacity(placed.len());
-        for (i, (zone, blocks)) in placed.into_iter().enumerate() {
-            for (block, key) in blocks.into_iter().enumerate() {
-                let bounds = tiling.in_block(window(zone.position), tiling.block_at(key));
-                let [x, y] = [0, 1].map(|axis| bounds[axis] / tiling.tile[axis]);
-                jobs.push(Job {
-                    key: tile_key(x, y),
-                    zone: i as u32,
-                    block: block as u32,
-                });
+        let zones = if divided.is_empty() {
+            Vec::new()
+        } else {
+            let placed = parallel::map_with(
+                engine.threads,
+                divided.len(),
+                engine.query.cancel,
+                || Ok((Reader::new(engine)?, Scratch::default())),
+                |(reader, scratch), i| {
+                    let pos = divided[i] as usize;
+                    let zone = if let Some(cached) = survey.placed.get(pos).and_then(Option::as_ref)
+                    {
+                        Arc::clone(cached)
+                    } else {
+                        reader.read_again(survey, pos)?;
+                        let mut zone = std::mem::take(&mut reader.zone);
+                        zone.shrink();
+                        Arc::new(zone)
+                    };
+                    let blocks = tiling.blocks_of(&zone, scratch);
+                    Ok((Divided::new(divided[i], zone, blocks.len()), blocks))
+                },
+            )?;
+            let mut zones = Vec::with_capacity(placed.len());
+            for (i, (zone, blocks)) in placed.into_iter().enumerate() {
+                for (block, key) in blocks.into_iter().enumerate() {
+                    let bounds = tiling.in_block(window(zone.position), tiling.block_at(key));
+                    let [x, y] = [0, 1].map(|axis| bounds[axis] / tiling.tile[axis]);
+                    jobs.push(Job {
+                        key: tile_key(x, y),
+                        zone: i as u32,
+                        block: block as u32,
+                    });
+                }
+                zones.push(zone);
             }
-            zones.push(zone);
-        }
-        parallel::install(engine.threads, || jobs.par_sort_unstable())?;
+            parallel::install(engine.threads, || jobs.par_sort_unstable())?;
+            zones
+        };
 
         // Several tasks may need the same tile. If its chunks do not stay in memory until then, it
-        // is better to divide the bands between tasks than the zones.
+        // is better to divide the bands between tasks than the zones. For local queries, each band
+        // group re-scans polygon coverage, so only split across bands when spatial work alone
+        // cannot keep all workers busy.
         let source = engine.query.source;
         let chunks = source.scan_chunks();
         let shares_chunks = chunks.bytes > LARGE_CHUNK_BYTES;
         let together = if shares_chunks { SEPARATED } else { usize::MAX };
         let together = together.min(chunks.bands).clamp(1, bands.len());
         let most_groups = bands.len().div_ceil(together);
-        let blocks = jobs.chunk_by(|a, b| tiling.block_of(a.key) == tiling.block_of(b.key));
-        let wanted = (engine.threads * TASKS_PER_THREAD).div_ceil(blocks.count().max(1));
+        let block_count = jobs
+            .chunk_by(|a, b| tiling.block_of(a.key) == tiling.block_of(b.key))
+            .count()
+            .max(1);
+        let keeps_all_bands = shares_chunks
+            || bands.len() <= together
+            || bands.len().saturating_mul(tiling.tile_bytes(source)) <= KEPT_BYTES;
         let groups = if engine.requests > 0 && most_groups > 1 {
             most_groups
+        } else if engine.workers <= 1 || most_groups <= 1 {
+            1
         } else {
-            wanted.clamp(1, most_groups)
+            let spatial_units = if keeps_all_bands {
+                block_count.max(jobs.len())
+            } else {
+                block_count
+            };
+            engine.workers.div_ceil(spatial_units).clamp(1, most_groups)
         };
         let size = most_groups.div_ceil(groups) * together;
         let groups: Vec<Range<usize>> = (bands.clone().step_by(size))
             .map(|first| first..(first + size).min(bands.end))
             .collect();
+        let mut zones = zones;
         zones
             .iter_mut()
             .for_each(|zone| zone.divide_bands(groups.len()));
@@ -620,6 +695,8 @@ impl<'a> Batch<'a> {
         } else {
             (total / wanted).clamp(1 << 20, 1 << 24)
         };
+        let keep_blocks_whole = is_local && distinct_blocks >= (self.engine.workers * 2) as u64;
+        let skew_cap = (total / (self.engine.workers.max(1) as u64 * 2)).max(enough);
         let (mut tasks, mut first, mut sum) = (Vec::new(), 0, 0);
         for (i, job) in jobs.iter().enumerate() {
             sum += effort(job);
@@ -628,7 +705,8 @@ impl<'a> Batch<'a> {
             if block_end {
                 sum += tile_decode;
             }
-            let can_end = self.keeps_chunks || block_end;
+            let can_end =
+                block_end || (self.keeps_chunks && (!keep_blocks_whole || sum >= skew_cap));
             if (sum >= enough && can_end) || next.is_none() {
                 let range = first..i + 1;
                 let split_block = is_local

@@ -12,6 +12,7 @@
 
 ### 3. Faster native TIFF/GeoPackage/SKV execution & evidence-driven SKV defaults
 - **Smarter automatic SKV `chunk_edge` default (`src/skv.rs`)**: `chunk_edge` now defaults to `"auto"`, selecting `128` for multi-band (≥ 2 bands) multi-byte (≥ 2 bytes/sample) rasters larger than 256×256 pixels and `256` for 1-byte, single-band, or smaller rasters — preserving 100% SKV v0 compatibility and all explicit `64`/`128`/`256` overrides.
+- **Multi-zone scheduling & lock-free local SKV reads (`src/zonal/measure.rs`, `src/zonal/pixels.rs`, `src/skv.rs`)**: Eliminated redundant per-band-group polygon re-scans on local multi-zone queries, avoided unnecessary block splitting of compact border-straddling zones while bounding multi-worker tile-cache footprint, removed 64-bit integer divisions from power-of-two tile scatter, and moved local SKV `pread` + metadata stamp checks off the global mutex / SHA-256 hot path while preserving fail-closed local mutation detection.
 - **Native TIFF & vector fast paths**: Fast pure-Rust table-based TIFF LZW decoder with early-stop partial-strip decoding, single-flight concurrent chunk decode deduplication (`src/shared_chunks.rs`), zero-overlap HTTP range coalescing, and streamlined GeoPackage/polygon validation fast paths (`src/shape_check.rs`, `src/features/geopackage.rs`).
 
 ### 4. Exact coverage & numerical hardening

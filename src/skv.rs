@@ -903,11 +903,52 @@ fn decode_header(bytes: &[u8], length: u64, cancel: &AtomicBool) -> Result<Heade
     Ok(header)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LocalStatStamp {
+    len: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl LocalStatStamp {
+    fn from_meta(stat: &fs::Metadata) -> Result<Self> {
+        ensure!(stat.is_file(), "SKV source must be a regular file");
+        let modified = stat.modified()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Ok(Self {
+                len: stat.len(),
+                modified,
+                dev: stat.dev(),
+                ino: stat.ino(),
+                ctime: stat.ctime(),
+                ctime_nsec: stat.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self {
+                len: stat.len(),
+                modified,
+            })
+        }
+    }
+}
+
 enum Store {
     Local {
         file: OpenFile,
         path: PathBuf,
         signature: String,
+        stamp: LocalStatStamp,
         length: u64,
     },
     Remote(Arc<Remote>),
@@ -980,13 +1021,12 @@ fn local_signature_for(path: &Path, stat: &fs::Metadata) -> Result<String> {
     }
     Ok(format!("skv-local-stat-sha256:{:x}", digest.finalize()))
 }
-fn local_signature(path: &Path) -> Result<String> {
-    local_signature_for(path, &fs::metadata(path)?)
-}
 impl Store {
     fn local(path: &str) -> Result<Self> {
         let path = fs::canonicalize(path).context("SKV source not found")?;
-        let signature = local_signature(&path)?;
+        let meta = fs::metadata(&path)?;
+        let signature = local_signature_for(&path, &meta)?;
+        let stamp = LocalStatStamp::from_meta(&meta)?;
         let file = File::open(&path)?;
         let length = file.metadata()?.len();
         ensure!(
@@ -997,6 +1037,7 @@ impl Store {
             file: OpenFile::new(&path, file),
             path,
             signature,
+            stamp,
             length,
         };
         store.verify_local()?;
@@ -1011,16 +1052,16 @@ impl Store {
     fn verify_local(&self) -> Result<()> {
         if let Self::Local {
             path,
-            signature,
+            stamp,
             file,
             length,
+            ..
         } = self
         {
-            let opened = file.get()?.metadata()?;
+            let opened = LocalStatStamp::from_meta(&file.get()?.metadata()?)?;
+            let current = LocalStatStamp::from_meta(&fs::metadata(path)?)?;
             ensure!(
-                local_signature(path)? == *signature
-                    && local_signature_for(path, &opened)? == *signature
-                    && opened.len() == *length,
+                current == *stamp && opened == *stamp && opened.len == *length,
                 "SKV serving object changed"
             );
         }
@@ -1680,19 +1721,21 @@ impl SkvSource {
             let mut scratch = cell.borrow_mut();
             let (encoded, recycled) = &mut *scratch;
             encoded.resize(enc_len, 0);
-            {
+            let handle = {
                 let mut state = self.state();
                 // Another worker can start while this one decodes.
-                // Admit and charge the read under the same lock.
+                // Admit and charge the read under the same lock, then perform pread lock-free.
                 ensure!(state.admits(1), "SKV read budget exceeded");
-                let Store::Local { file, .. } = &mut state.store else {
+                let Store::Local { file, .. } = &state.store else {
                     unreachable!()
                 };
-                file.read_exact_at(off, encoded)?;
+                let handle = file.get()?;
                 state.metrics.logical_reads += 1;
                 state.metrics.logical_bytes += enc_len as u64;
                 state.metrics.raw_encoded_bytes += enc_len as u64;
-            }
+                handle
+            };
+            read_exact_at(&handle, off, encoded)?;
             let hash = payload_hash(&self.header, id, &rec, encoded)?;
             ensure!(
                 hash.as_bytes() == &rec[32..64],
@@ -3006,7 +3049,9 @@ impl WindowSource for SkvSource {
                         .collect();
                     visitor(&views)?;
                 }
-                self.state().store.verify_local()?;
+                if io_calls > 0 {
+                    self.state().store.verify_local()?;
+                }
                 Ok(Some(ReadMetrics {
                     raster_io_calls: io_calls,
                     read_decode_ms: total_rms,
