@@ -4,9 +4,11 @@
 
 Save the HTML and open it in a browser. Start with the latest verification, select a build or open **Evolution** to follow the same matchups over time.
 
-- **Latest check** · [HOLD for v0.6.0](round2/final/v060/README.md) on `6f90496`. Correctness passed. Four Brussels store queries took 8.75–16.07% longer than `c49fa75` across fresh processes. These compare two Skarve versions.
+- **Latest check** · [HOLD for v0.6.0](round2/final/v060/subset/README.md) on `516d5cc`. Correctness passed. Three of the four Brussels checks cleared. The last band on one CPU remains unresolved. [Eight other settings](round2/final/v060/subset/LOSSES.md) were over 5% slower than `c49fa75`, six Direct and two SKV.
 - **Latest full comparison** · `23155a0` won all 302 eligible matchups against other tools. Direct and existing SKV account for 248. Setup plus four calls accounts for 54.
 - **Red results** · Earlier builds lost some matchups. The latest full study also found slowdowns when charging for conversion or timing later calls alone. SKV lost to Direct on boxes with one CPU. Select a count to see what the test timed.
+
+**Brussels recheck `516d5cc` · [HOLD](round2/final/v060/subset/README.md)** · [Correctness](round2/final/v060/subset/CHECKS.md) · [Layouts](round2/final/v060/subset/LAYOUTS.md) · [All losses](round2/final/v060/subset/LOSSES.md) · [Direct repeats](round2/final/v060/subset/DIRECT_RESULTS.md) · [HTTP](round2/final/v060/subset/REMOTE.md) · [Public jobs](round2/final/v060/subset/RUNS.md) · [Reproduce](round2/final/v060/subset/METHODS.md)
 
 **v0.6.0 candidate `6f90496` · [HOLD](round2/final/v060/README.md)** · [Correctness](round2/final/v060/README.md#correctness) · [Layouts and losses](round2/final/v060/LAYOUTS.md) · [Remote cache](round2/final/v060/REMOTE.md) · [Public jobs](round2/final/v060/RUNS.md) · [Reproduce](round2/final/v060/METHODS.md)
 

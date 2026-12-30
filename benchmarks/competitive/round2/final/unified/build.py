@@ -130,15 +130,18 @@ def final_check():
                 admin=admin["results"], run=admin["source"])
 
 
-def release_check(final):
-    folder = "round2/final/v060"
+def release_check(final, *, subset=False):
+    folder = "round2/final/v060" + ("/subset" if subset else "")
+    target = ("516d5cc6d4847370806bf7aececb871689ce5e3e" if subset else
+              "6f9049602db87bdf02b486204a801ac706319d21")
     data = read(folder+"/summary.json")
     runs = {r["study"]:r["source"] for r in read(folder+"/runs.json")}
     admin = data["admin"]
-    check(data["candidate"]=="6f9049602db87bdf02b486204a801ac706319d21" and
+    check(data["candidate"]==target and
           data["baseline"]==final["sha"] and data["verdict"] in ("GO","HOLD") and
           runs["final-admin"]==admin["source"], "Unexpected release check")
     layout = []
+    selections = {}
     for name in ("layouts","direct"):
         for record in table(folder,name):
             row = {k:float(record[k]) for k in (
@@ -146,6 +149,12 @@ def release_check(final):
             row.update({k:record[k] for k in ("panel","case","shape","result")})
             row.update(run=runs["layout-"+row["panel"]], cpus=int(record["cpus"]),
                        target=record.get("target","direct"),reference=record.get("reference","rc-direct"))
+            identity = (row["case"],row["shape"],row["cpus"])
+            if "selected" in record:
+                bands = json.loads(record["selected"])
+                check(selections.setdefault(identity,bands)==bands and len(bands)==len(set(bands)) and
+                      all(type(b) is int and b>0 for b in bands), "Mismatched band selection")
+            row["bands"] = selections[identity]
             for k in ("default_build_ms","reference_build_ms","bytes","reference_bytes"):
                 if record.get(k):
                     row[k] = float(record[k])
@@ -157,22 +166,78 @@ def release_check(final):
     lookup = {(r["case"],r["shape"],r["cpus"],r["reference"]):r for r in layout}
     for repeat in table(folder,"signals"):
         item = lookup[repeat["case"],repeat["shape"],int(repeat["cpus"]),repeat["reference"]]
-        check(item["ratio"]<20/21 and "repeat" not in item and
+        check((subset or item["ratio"]<20/21) and "repeat" not in item and
               item["change_pct"]==float(repeat["initial_change"]), "Mismatched fresh-process pair")
         item.update(repeat=float(repeat["change_pct"]), repeat_result=repeat["result"],
                     repeat_run=int(repeat["run"]),repeat_low=float(repeat["lower"]),
                     repeat_ms=float(repeat["current_ms"]),repeat_reference_ms=float(repeat["reference_ms"]),
                     launches_over_5=int(repeat["launches_over_5"]),
                     repeat_high=float(repeat["upper"]))
-    check(all((r["ratio"]<20/21)==("repeat" in r) for r in layout),
+    check(all("repeat" in r if r["ratio"]<20/21 else subset or "repeat" not in r for r in layout)
+          and sum("repeat" in r for r in layout)==data["fresh"]["signals"],
           "Incomplete public follow-up")
-    return dict(sha=data["candidate"],parent=data["baseline"],status=data["verdict"],
+    if subset:
+        check(all("repeat" in r for r in layout if r["reference"]=="rc-skv"),"Missing auto follow-up")
+        for name,ids in [
+            ("direct-repeats",{"a":"fresh-direct-a","b":"fresh-direct-b"}),
+            ("portability",{"c":"unseen-check-a","d":"unseen-check-b"})
+        ]:
+            for more in table(folder,name):
+                item = lookup[more["case"],more["shape"],int(more["cpus"]),more["reference"]]
+                check(item["panel"]=="unseen" and
+                      (item["reference"]=="rc-direct" if name=="direct-repeats" else "repeat" in item),
+                      "Unexpected supplemental repeat")
+                worker, = (k for k,tag in ids.items() if runs[tag]==int(more["run"]))
+                for field in ("run","change_pct","current_ms","reference_ms","lower","upper","result"):
+                    key = "extra_"+worker+"_"+field
+                    check(key not in item,"Duplicate supplemental repeat")
+                    item[key] = (more[field] if field=="result" else int(more[field]) if field=="run"
+                                 else float(more[field]))
+        other = [r for r in layout if "extra_c_result" in r and "extra_d_result" in r]
+        check(len(other)==36 and sum(r["extra_c_result"]==r["extra_d_result"]==r["repeat_result"]=="loss"
+              for r in other)==data["portability"]["repeated_on_both"],"Missing secondary repeats")
+        extra = [r for r in layout if "extra_a_result" in r and "extra_b_result" in r]
+        check(len(extra)==24 and sum(r["extra_a_result"]==r["extra_b_result"]=="loss" for r in extra)
+              ==data["direct_screen"]["both"],"Missing extra workers")
+        gate = data["primary"]
+        check(len(gate["rows"])==6 and sum(r["primary"] for r in gate["rows"])==4 and
+              gate["cleared"]==sum(r["primary"] and r["cleared"] for r in gate["rows"]),
+              "Incomplete release gate")
+        launches = [r for file in ("launches","extra-launches") for r in table(folder,file)
+                    if r["case"]=="brussels_20_stores" and r["reference"]=="rc-skv"]
+        for r in gate["rows"]:
+            row = lookup[r["case"],r["shape"],r["cpus"],r["reference"]]
+            check(r["workers"][0]["run"]==row["repeat_run"] and
+                  r["workers"][0]["change_pct"]==row["repeat"] and
+                  {w["run"] for w in r["workers"]}==
+                  {runs[t] for t in ("fresh-belgium","fresh-stores-a","fresh-stores-b")} and
+                  r["cleared"]==(r["lower"]>20/21 and all(w["ratio"]>20/21 for w in r["workers"])),
+                  "Wrong store estimate")
+            r["samples"] = []
+            for worker in r["workers"]:
+                points = [dict(run=worker["run"],launch=int(v["launch"]),first=v["first"],
+                               current_ms=float(v["current_ms"]),reference_ms=float(v["reference_ms"]),
+                               ratio=float(v["ratio"]),
+                               current_cpu_ms=float(v["current_cpu_ms"]),reference_cpu_ms=float(v["reference_cpu_ms"]),
+                               current_logical_read=int(v["current_logical_read"]),
+                               reference_logical_read=int(v["reference_logical_read"])) for v in launches
+                          if v["shape"]==r["shape"] and int(v["cpus"])==r["cpus"] and
+                          int(v["run"])==worker["run"]]
+                check([v["launch"] for v in points]==list(range(21)) and
+                      median(v["ratio"] for v in points)==worker["ratio"] and
+                      sum(v["ratio"]<20/21 for v in points)==worker["over"],"Changed worker detail")
+                r["samples"].extend(points)
+            pooled = sorted(v["ratio"] for v in r["samples"])
+            check([pooled[i] for i in (21,31,41)]==[r["lower"],r["ratio"],r["upper"]],
+                  "Combined launch distribution changed")
+    return dict(sha=data["candidate"],parent=data["baseline"],status=data["verdict"],folder=folder,
+                gate=data.get("primary"),screen=data.get("direct_screen"),local=data.get("local"),bindings=data.get("bindings"),
                 issues=data["issues"],jobs=sum(data["release"]["passed"]),steps=data["steps"]["checked"],
                 fixed=data["steps"]["delta"]["repaired"],ids=data["identity"]["unique"],
                 budgets=sum(data["identity"]["budget"].values()), blocks=data["blocks"],
                 extra=data["extra"]["geometry"]["checked"],controls=data["controls"],pairs=61,
                 fields=admin["fields"],admin=admin["results"],run=admin["source"],layout=layout,
-                remote=data["remote"],first=data["initial_remote"],surface=data["surface"],
+                remote=data["remote"],first=data.get("initial_remote"),surface=data["surface"],
                 overlap=data["http_overlap"],audit=data["audit"],studies=data["study_count"])
 
 
@@ -200,7 +265,8 @@ def model():
                     "observed_sustained", "min_build_ms", "max_build_ms")}
             rows.append(pack(row, codes))
         versions.append(dict(sha=sha, folder=folder, rows=rows, prices=prices))
-    return dict(source=SOURCE, final=final, release=release_check(final), versions=versions, labels=labels, codes=list(codes),
+    return dict(source=SOURCE, final=final, previous=release_check(final),
+                release=release_check(final,subset=True), versions=versions, labels=labels, codes=list(codes),
                 categories=CATEGORIES, measures=MEASURES)
 
 

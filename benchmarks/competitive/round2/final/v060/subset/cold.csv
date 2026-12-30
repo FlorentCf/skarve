@@ -1,0 +1,13 @@
+run,kind,signed,mode,n,open_requests,query_requests,payload_gets,verification,repeat_requests,open_ms,query_ms,total_ms
+52729180161,geotiff,False,plain,5,2,2,1,1,2,66.498,26.787,93.198
+52729180161,geotiff,False,cache,5,0,2,1,1,2,0.329,26.857,27.195
+52729180161,geotiff,False,immutable,5,0,1,1,0,0,0.339,14.207,14.546
+52729180161,geotiff,True,immutable,5,0,1,1,0,0,0.32,14.284,14.602
+52729180161,geotiff,True,plain,5,2,2,1,1,2,106.892,66.936,173.828
+52729180161,geotiff,True,cache,5,0,2,1,1,2,0.316,67.627,67.943
+52729180161,skv,False,immutable,5,0,5,5,0,0,0.599,28.104,28.721
+52729180161,skv,False,cache,5,0,6,5,1,2,0.588,40.441,41.047
+52729180161,skv,False,plain,5,1,7,6,1,2,53.79,94.491,148.061
+52729180161,skv,True,cache,5,0,6,5,1,2,0.618,80.982,81.605
+52729180161,skv,True,plain,5,1,7,6,1,2,53.855,134.254,188.109
+52729180161,skv,True,immutable,5,0,5,5,0,0,0.621,28.062,28.686

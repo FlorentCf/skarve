@@ -1,0 +1,79 @@
+{
+  "artifacts": [],
+  "conclusion": "success",
+  "created_at": "2026-12-30T11:16:52Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "e8521b0261d829811e9a08a5a656de1985b99391",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52738703503",
+  "id": 52738703503,
+  "jobs": [
+    {
+      "completed_at": "2026-12-30T11:17:16Z",
+      "conclusion": "success",
+      "id": 163226209847,
+      "name": "study-review (1)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"516d5cc6d4847370806bf7aececb871689ce5e3e\", \"driver\": \"764cbae108955d2cf20e1db325aa11919af7ea97\", \"pages\": 215, \"part\": 1, \"parts\": 5, \"receipt\": \"f364431767753264d1a60e45d605e346ceba985b173455c83cb9db2741a35c14\", \"records\": 0, \"sha256\": \"27d07eefc31f8a20eb4735860f116fc7af6f01c653b92ee31c08bec6d4b77097\", \"source\": 52735172142, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T11:16:56Z"
+    },
+    {
+      "completed_at": "2026-12-30T11:17:14Z",
+      "conclusion": "success",
+      "id": 163226210155,
+      "name": "study-review (0)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"516d5cc6d4847370806bf7aececb871689ce5e3e\", \"driver\": \"764cbae108955d2cf20e1db325aa11919af7ea97\", \"pages\": 215, \"part\": 0, \"parts\": 5, \"receipt\": \"f364431767753264d1a60e45d605e346ceba985b173455c83cb9db2741a35c14\", \"records\": 0, \"sha256\": \"27d07eefc31f8a20eb4735860f116fc7af6f01c653b92ee31c08bec6d4b77097\", \"source\": 52735172142, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T11:16:57Z"
+    },
+    {
+      "completed_at": "2026-12-30T11:17:13Z",
+      "conclusion": "success",
+      "id": 163226210348,
+      "name": "study-review (3)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"516d5cc6d4847370806bf7aececb871689ce5e3e\", \"driver\": \"764cbae108955d2cf20e1db325aa11919af7ea97\", \"pages\": 215, \"part\": 3, \"parts\": 5, \"receipt\": \"f364431767753264d1a60e45d605e346ceba985b173455c83cb9db2741a35c14\", \"records\": 0, \"sha256\": \"27d07eefc31f8a20eb4735860f116fc7af6f01c653b92ee31c08bec6d4b77097\", \"source\": 52735172142, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T11:16:56Z"
+    },
+    {
+      "completed_at": "2026-12-30T11:17:17Z",
+      "conclusion": "success",
+      "id": 163226210403,
+      "name": "study-review (4)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"516d5cc6d4847370806bf7aececb871689ce5e3e\", \"driver\": \"764cbae108955d2cf20e1db325aa11919af7ea97\", \"pages\": 215, \"part\": 4, \"parts\": 5, \"receipt\": \"f364431767753264d1a60e45d605e346ceba985b173455c83cb9db2741a35c14\", \"records\": 0, \"sha256\": \"27d07eefc31f8a20eb4735860f116fc7af6f01c653b92ee31c08bec6d4b77097\", \"source\": 52735172142, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T11:16:57Z"
+    },
+    {
+      "completed_at": "2026-12-30T11:17:14Z",
+      "conclusion": "success",
+      "id": 163226210483,
+      "name": "study-review (2)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"516d5cc6d4847370806bf7aececb871689ce5e3e\", \"driver\": \"764cbae108955d2cf20e1db325aa11919af7ea97\", \"pages\": 215, \"part\": 2, \"parts\": 5, \"receipt\": \"f364431767753264d1a60e45d605e346ceba985b173455c83cb9db2741a35c14\", \"records\": 0, \"sha256\": \"27d07eefc31f8a20eb4735860f116fc7af6f01c653b92ee31c08bec6d4b77097\", \"source\": 52735172142, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T11:16:56Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "updated_at": "2026-12-30T11:17:17Z"
+}

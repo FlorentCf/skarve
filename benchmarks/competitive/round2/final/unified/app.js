@@ -19,10 +19,12 @@ const files = [
     "A polygon step could change the result and Node could merge distinct IDs."],
   ["Round 2 fixes", "round2/final/README.md", "round2/final/METHODS.md", null,
     "Polygon and ID fixes passed. Only Rwanda admin on 1 CPU was retimed."],
-  ["v0.6.0 RC", "round2/final/v060/README.md", "round2/final/v060/METHODS.md", null,
-    "Release check against c49fa75 · Rwanda admin, 72 layout settings and remote reads."]
+  ["v0.6.0 check", "round2/final/v060/README.md", "round2/final/v060/METHODS.md", null,
+    "Release check against c49fa75 · Rwanda admin, 72 layout settings and remote reads."],
+  ["Brussels recheck", "round2/final/v060/subset/README.md", "round2/final/v060/subset/METHODS.md", null,
+    "Brussels store checks against c49fa75."]
 ];
-const versions = [...db.versions, last, db.release].map((item, index) => {
+const versions = [...db.versions, last, db.previous, db.release].map((item, index) => {
   const [name, report, methods, losses, note] = files[index];
   return {...item, id:short(item.sha), name, report, methods, losses, note,
     status:item.status || "HOLD"};
@@ -83,7 +85,7 @@ function external(url, label) {
 const releaseBase = "round2/final/v060/";
 const source = (path, label) => external((path.startsWith(releaseBase)
   ? root + "/blob/codex/competitive-evaluation/benchmarks/competitive/" : archive) + path, label);
-const folderFor = v => v.id === latest ? releaseBase : "round2/final/";
+const folderFor = v => v.layout ? v.folder + "/" : "round2/final/";
 const runLink = number => external(`${root}/actions/runs/${number}`, "Public run " + number);
 function choice(value, label, active) {
   return `<option value="${escape(value)}"${String(value) === String(active) ? " selected" : ""}>${escape(label)}</option>`;
@@ -144,8 +146,8 @@ function title(text, side="") {
   return `<div class="pageTitle"><h1>${text}</h1>${side}</div>`;
 }
 function statusLine(v) {
-  return `<div class="release">${badge(v)}<span>${hash(v.id)} ${v.id===latest ? releaseNote(v) : v.note}</span>
-    ${link("View checks" + icon("arrow"),route("checks",{},v.id))}</div>`;
+  return `<div class="release">${badge(v)}<span>${hash(v.id)} ${v.layout ? releaseNote(v) : v.note}</span>
+    ${v.gate && v.layout.some(regression) ? regressionLink(v) : link("View checks" + icon("arrow"),route("checks",{},v.id))}</div>`;
 }
 function options(v) {
   return [...versions].reverse().map(b => choice(b.id, (b.id === parentId ? "Last full test" : b.name) + " · " + b.id, v.id)).join("");
@@ -251,7 +253,7 @@ function evolutionChart(active) {
         ${icon("next",15)}`, route("overview",{},v.id), "trendRow" + (active.id === v.id ? " current" : ""));
     }).join("")}
     ${versions.filter(v=>!v.rows).map(v=>link(
-      `${hash(v.id)}<span>${v.id===latest?"Admin, layouts and HTTP":"Admin spot check only"}</span>${icon("next",15)}`,
+      `${hash(v.id)}<span>${v.gate?"Brussels recheck":v.layout?"Admin, layouts and HTTP":"Admin spot check only"}</span>${icon("next",15)}`,
       route("results",{},v.id),"trendRow finalRow" + (active.id===v.id?" current":""))).join("")}</div>
   </section>`;
 }
@@ -291,7 +293,7 @@ function overview() {
   const v = newest ? builds.get(parentId) : selected;
   return `${title("Benchmark overview",link(icon("info") + "How to read this",route("checks",{section:"guide"}),"action help"))}
     ${statusLine(selected)}
-    ${selected.id===latest ? releaseStrip(selected) : ""}
+    ${selected.layout ? releaseStrip(selected) : ""}
     <div class="panel report">
       <div class="panelTitle band">
         <h2>${newest ? "Latest full benchmark" : "Full benchmark"} ${hash(v.id)}</h2>
@@ -334,7 +336,7 @@ function render() {
   if (tab==="results" && selected.rows) setupResults();
   if (tab==="results" && !selected.rows) {
     if ($("spotExport")) $("spotExport").onclick=exportSpot;
-    if (selected.id===latest) setupRelease();
+    if (selected.layout) setupRelease();
   }
   if (tab==="evolution") setupHistory();
   $("content").focus({preventScroll:true});
@@ -356,8 +358,20 @@ $("version").addEventListener("change", e => {
       delete keep.detail;
     }
   }
+  if (tab==="results" && selected.layout && builds.get(id).layout) {
+    Object.assign(keep,Object.fromEntries(params));
+    delete keep.v;
+    if (keep.view==="stores" && !builds.get(id).gate) {
+      Object.assign(keep,{view:"layout",ref:"rc-skv",raster:"brussels_20_stores"});
+    }
+  }
   if (tab==="evolution") {
     keep.mode=params.get("mode");
+    if (keep.mode==="release") {
+      keep.sample=params.get("sample");
+      keep.raster=params.get("raster");
+      keep.cores=params.get("cores");
+    }
     keep.losses=params.get("losses");
   }
   location.hash = route(tab,keep,id);

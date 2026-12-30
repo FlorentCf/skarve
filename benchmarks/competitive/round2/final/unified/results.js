@@ -54,7 +54,7 @@ function sortedOptions(rows,key,name) {
   return values.map(v=>[v,name(v)]);
 }
 function results() {
-  if (!selected.rows) return selected.id===latest ? releaseResult() : spotCheck();
+  if (!selected.rows) return selected.layout ? releaseResult() : spotCheck();
   return `${title(`Comparison results ${hash(selected.id)}`,
     `<button class="btn primary" id="export">${icon("download")}Export CSV</button>`)}
     <div class="resultIntro">${selected.id===parentId ?

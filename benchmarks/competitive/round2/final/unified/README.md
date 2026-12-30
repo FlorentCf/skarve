@@ -2,21 +2,22 @@
 
 [Download skarve.html](https://raw.githubusercontent.com/FlorentCf/skarve/codex/competitive-evaluation/benchmarks/competitive/round2/final/unified/skarve.html) and open the saved file in a browser with JavaScript enabled. If the browser shows source code, save the link as `skarve.html`. The [standalone file](skarve.html) includes its data, charts, filters and CSV export. Only optional source links need internet access.
 
-Use **Version** to choose a build. **Overview** opens on the [latest verification](../v060/README.md) with the last full study identified separately. **Results** shows only measurements from the chosen build. **Evolution** follows the same workloads across studies. Select a cell, then open a result to see the paired ratio, timing scope, exact medians and the same matchup on other builds. **Verification** explains each release decision.
+Use **Version** to choose a build. **Overview** opens on [516d5cc](../v060/subset/README.md). The last full study against other tools appears in its own panel. **Results** shows the selected build's measurements. **Evolution** follows the same external matchups across the four builds with full studies. Choose **Compare release checks** for a chart of the changes on both release candidates relative to `c49fa75`. Use the shared repeats filter to compare fresh-process estimates. **Verification** explains the release decision for each build.
 
-The latest entry is the [v0.6.0 candidate](../v060/README.md), `6f90496`. **HOLD** reflects four slower Brussels store queries relative to `c49fa75`. All correctness checks passed. The [full table](../v060/LAYOUTS.md) separates four confirmed previous-build losses from ten confirmed losses to alternative settings in the same version. Some concern the same workload.
+**HOLD for `516d5cc`.** Three of the four Brussels checks cleared. Last band on one CPU still has a plausible slowdown above 5%. Eight separate settings lost to `c49fa75` under the repeat rules. Six read the original TIFF and two read an existing SKV.
 
-Select one of its three cards or open **Results**.
+## Read the release checks
 
-- **Admin** compares Direct, existing SKV and a plan built for four calls with `c49fa75`.
-- **SKV layouts** starts on the 72 default-versus-previous settings. Compare any fixed layout or switch to Direct. Choose **All comparisons** and **Slower by >5%** to see all 25 signals, including comparisons between different settings of Skarve itself. The repeat column uses 21 independent process pairs. In **Result**, pick **Loss on repeat** for the slowdowns that still met the statistical threshold, or **Uncertain repeat** to see where the data did not settle the question. Expand **Details** for the measured times and links to both runs.
-- **Remote reads** separates opening a source from querying it. Switch between signed and plain URLs, or compare the initial and corrected HTTP studies.
+- **Brussels stores** tracks the four settings that held [6f90496](../v060/README.md) and two all-band controls. Each version was paired with `c49fa75`. The latest review has three workers with 21 launch pairs each. Open a row to inspect the separate timings on each worker. Export the 18 worker results as CSV. Use the bar chart below the table to inspect all 63 launches for a setting. Select a bar or use the arrow keys to see both timings and which version started first. Download the 63 pairs separately.
+- **Admin** compares Direct, existing SKV and construction plus four plan calls with the earlier build.
+- **SKV layouts** starts on the 72 default-versus-previous settings. Compare any fixed layout or switch to Direct. Choose **All comparisons** and **Loss on main repeat** to include all supported losses on that worker. **Confirmed vs c49fa75** shows each regression once, including losses on both extra Direct workers. Choose **Direct vs c49fa75** and **Two extra workers** for all 24 held-out settings. Expand **Details** for the one-based band order, separate paired medians and intervals. Workers A and B tested all 24 held-out Direct settings. Workers C and D repeated the 36 held-out comparisons later to check how well these results generalize. The version selector keeps matching layout filters when you switch between the two release candidates.
+- **Remote reads** separates opening a source from querying it. Switch between signed and plain URLs. The earlier release has both the original and corrected HTTP studies. The new review uses the corrected parser throughout.
 
-The cards report measurements for the selected release check. The panel underneath names the last build tested against other engines, `23155a0`. Neither release check repeats that competition.
+Only the external panel counts the 302 wins. It belongs to `23155a0`. The three later builds have narrower release checks. The [loss ledger](../v060/subset/LOSSES.md) counts each comparison once. The [complete results](../v060/subset/LAYOUTS.md) keep every initial setting and every selected repeat.
 
 ## Why some timings are red
 
-Some red results come from older builds. Others come from a different question about the **same build**. A red time change in the latest layout study means the first paired timing was over 5% slower. Look at **Initial result** and **Repeat** for evidence that extends beyond that point estimate.
+Some red results come from older builds. Others come from a different question about the **same build**. In the layout view red under **Change** means the first paired timing took over 5% longer. Red under **Repeat** means the full simultaneous interval supports a loss after fresh process launches. The reference column names the opponent. This can be another Skarve build or a different choice of storage settings.
 
 A test can ask who finishes the whole job first or who handles another call faster once setup is done. Take Rwanda admin on one CPU in [round two](../../README.md).
 
@@ -35,6 +36,7 @@ Only the first row enters the 302. The second uses the median of calls two throu
 | [23155a0](../../README.md) | 248 wins | 54 wins | HOLD |
 | [c49fa75](../README.md) | Admin spot check only | Admin spot check only | GO |
 | [6f90496](../v060/README.md) | Admin, layouts and HTTP | Admin spot check only | HOLD |
+| [516d5cc](../v060/subset/README.md) | Brussels, Direct, layouts, admin and HTTP | Admin spot check only | HOLD |
 
 The [registered comparisons](../../REGISTERED.md) have 248 eligible matchups after 40 exclusions. The [four-call study](../../SPECIALISTS.md) adds 42 fixed-zone and 12 sequential arrival matchups. Both use simultaneous intervals for formal decisions, with separate allowances for uncertainty. Raw timings across different workers cannot establish a speed change. Use matched ratios and decisions.
 
@@ -50,6 +52,6 @@ python3 -BS test_unified.py
 node test.cjs
 ```
 
-Run `python3 -BS build.py` to regenerate the single HTML file. The builder reads the original and revised RC decisions with their matching stage timings, then the selected decisions and comparison exports for both experimental studies. It includes the round-two conversion and admin retests. It verifies both complete experimental loss lists and reconstructs the final paired medians and limits from [pairs.csv](../pairs.csv). The 39,732 comparison rows include diagnostics and exclusions. The builder adds the two release checks separately. It reads the 432 latest layout and Direct comparisons, joins each of the 25 selected signals to its repeat, and keeps both HTTP trials. Run [the release replay](../v060/METHODS.md) to independently regenerate those tables.
+Run `python3 -BS build.py` to regenerate the single HTML file. The builder reads the original and revised RC decisions with their matching stage timings, then the selected decisions and comparison exports for both experimental studies. It includes the round-two conversion and admin retests. It verifies both complete experimental loss lists and reconstructs the final paired medians and limits from [pairs.csv](../pairs.csv). The 39,732 comparison rows include diagnostics and exclusions. The builder adds the three later release reviews separately. It reads both sets of 432 layout and Direct comparisons. It joins the published repeat records by workload, CPU count, bands and reference. For `516d5cc` it also verifies the three worker IDs per store setting and the four release margins. See the [earlier](../v060/METHODS.md) and [latest](../v060/subset/METHODS.md) replay instructions to reconstruct those results independently.
 
 The original dashboards for [63efb72](../../../dashboard.html), [3071aa4](../../../recheck.html), [d4207ab](../../../v06/explore.html) and [23155a0](../../explore.html) retain the study-specific material, including the early candidates’ supplemental experiments. The source links for those studies use an immutable snapshot. The current release evidence links to the evaluation branch.

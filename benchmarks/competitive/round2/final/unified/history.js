@@ -43,6 +43,7 @@ function exportSpot() {
 
 const modes={registered:"Direct + SKV",direct:"Direct",skv:"Existing SKV",specialist:"Four calls"};
 function evolution() {
+  if (params.get("mode")==="release") return releaseHistory();
   const mode=Object.hasOwn(modes,params.get("mode")) ? params.get("mode") : "registered";
   const onlyLosses=params.get("losses")==="yes";
   const timeline=allStudies.filter(v=>v.rows.some(membership[mode]))
@@ -74,6 +75,8 @@ function evolution() {
         `Selected build ${hash(selected.id)} · ${link("Open overview" + icon("arrow"),route("overview"))}` :
         `${hash(selected.id)} predates four-call tests.`}</p>
     <div class="modeBar">${scopes}</div>
+    <p class="historySwitch">${link("Compare release checks against c49fa75"+icon("arrow"),
+         route("evolution",{mode:"release",raster:"brussels_20_stores"},latest))}</p>
     <div class="panel matrix">
       <div class="panelTitle">
         <h2>Wins out of ${timeline[0].rows.length} matchups</h2>
@@ -93,6 +96,11 @@ function evolution() {
     </div>`;
 }
 function setupHistory() {
+  if ($("releaseHistory")) {
+    for (const select of document.querySelectorAll(".chartFilters select")) select.onchange=paintHistory;
+    paintHistory();
+    return;
+  }
   $("onlyLosses").onchange=e=>{
     location.hash=route("evolution",{mode:params.get("mode"),losses:e.target.checked?"yes":""});
   };
@@ -103,7 +111,8 @@ function guide() {
     <dl>
       <dt>Why are there red results next to 302 wins?</dt>
       <dd>${hash(parentId)} won all 248 eligible Direct and existing SKV matchups and all 54 four-call matchups.
-        Older builds lost some of those races. Even on this build, charging for conversion, timing only later calls or comparing Skarve with itself can change the winner.</dd>
+        Older builds lost some of those races. Charging for conversion, timing only later calls or comparing Skarve with itself can change the winner.
+        Later release checks compare Skarve with an earlier Skarve build. They do not repeat the 302 races.</dd>
       <dt>What does a matchup count?</dt>
       <dd>One Skarve method against one rival setting, on one workload with one CPU budget.
         For Direct and SKV, nine workloads × two budgets × two methods × eight settings give 288 slots.
@@ -138,12 +147,15 @@ function checks() {
     ["SKV stacks",`${fmt(controls.stacks)} query rows checked`],
     ["Platform and distribution",`All ${last.jobs} required jobs passed`]
   ];
-  if (v.id===latest) checks.push(...releaseChecks(v));
+  if (v.layout) checks.push(...releaseChecks(v));
   return `${title(`Release verification ${hash(v.id)}`)}
     <div class="panel verify">
       <div class="decision">${badge(v)} <h2>${v.status==="GO"?"Release checks passed":"Release on hold"}</h2></div>
-      <p>${v.id===latest ? releaseNote(v) : v.note} ${v.rows?"Winning speed tests cannot override a wrong answer.":""}</p>
-      ${v.id===latest ? repeatSummary(v) : ""}
+      <p>${v.layout ? releaseNote(v) : v.note} ${v.rows?"Winning speed tests cannot override a wrong answer.":""}</p>
+      ${v.layout ? repeatSummary(v) : ""}
+      ${v.local ? `<p>On a cache hit a Rust callback can finish before a late write is detected.
+        Always verify the source after the scan. The tested Python and Node calls blocked every changed result.
+        ${source(folderFor(v)+"CHECKS.md","Read the mutation checks")}</p>` : ""}
       ${!v.rows ? `<dl>${checks.map(([name,result])=>`<div><dt>${name}</dt><dd>${result}</dd></div>`).join("")}</dl>
         <p>Checks also covered affine grids, partitions, codecs and remote reads. ${v.overlap ?? 9} HTTP profiles still read overlapping payloads.</p>` :
         `<p>${link("See the latest verification" + icon("arrow"),route("checks",{},latest))}</p>`}
@@ -152,4 +164,71 @@ function checks() {
         ${link((!v.rows?"Speed check":"Benchmark results")+icon("arrow"),route("results"))}
       </div>
     </div>${guide()}`;
+}
+
+// Both release studies use c49fa75. Show within-worker changes and their intervals only.
+function releaseHistory() {
+  const field=(k,options,label)=>labelSelect(k,options,label,
+    options.some(([id])=>id===params.get(k)) ? params.get(k) : options[0][0]);
+  return `${title("Release checks over time")}
+    <p>${link("Compare external matchups"+icon("arrow"),route("evolution",{mode:"registered"}))}</p>
+    <div class="panel spot" id="releaseHistory">
+      <h2>How did each build perform against ${hash("c49fa75")}?</h2>
+      <p>Each point shows the change in query time on one worker. The line shows the simultaneous interval.
+        Left of zero is faster. A confirmed loss lies entirely past the +5% mark.
+        Select a build to open its measurements.</p>
+      <div class="layoutFilters chartFilters">
+        ${field("sample",[["initial","SKV · first pass"],["fresh","SKV · shared repeats"],["direct","Direct · first pass"]],"Study")}
+        ${field("raster",[["","All rasters"],...Object.entries(rasterNames)],"Workload")}
+        ${field("cores",[["","Both budgets"],["1","1 CPU"],["4","4 CPUs"]],"Budget")}
+      </div>
+      <div id="chartBody" aria-live="polite"></div>
+      <div class="refs">${link("See the three-worker Brussels decision"+icon("arrow"),
+         route("results",{view:"stores"},latest))}</div>
+    </div>`;
+}
+function paintHistory() {
+  const val=k=>$("f-"+k).value;
+  const sample=val("sample"), raster=val("raster"), cores=val("cores");
+  const fresh=sample==="fresh";
+  const ref=sample==="direct"?"rc-direct":"rc-skv";
+  const versions=[db.previous,db.release];
+  const matches=r=>r.reference===ref && (!cores || +cores===r.cpus) && (!raster || raster===r.case);
+  const partner=r=>db.release.layout.find(k=>matches(k) && k.case===r.case && k.cpus===r.cpus && k.shape===r.shape);
+  const rows=db.previous.layout.filter(matches).map(r=>[r,partner(r)])
+    .filter(group=>!fresh || group.every(r=>r.repeat!=null))
+    .sort(([a],[b])=>a.case.localeCompare(b.case) || a.cpus-b.cpus);
+  const value=r=>({
+    mid:fresh?r.repeat:r.change_pct,
+    lo:100*(1/(fresh?r.repeat_high:r.upper)-1),
+    hi:100*(1/(fresh?r.repeat_low:r.lower)-1),
+    result:fresh?r.repeat_result:r.result
+  });
+  const ends=rows.flatMap(pair=>pair.flatMap(r=>[value(r).lo,value(r).hi]));
+  const limit=Math.max(10,Math.ceil(Math.max(0,...ends.map(Math.abs))/5)*5);
+  const position=n=>50+50*n/limit;
+  function plot(r,i) {
+    const id=short(versions[i].sha), v=value(r);
+    const interval=signedPct(v.lo)+" to "+signedPct(v.hi);
+    const href=route("results",{view:"layout",raster:r.case,bands:r.shape,cores:r.cpus,ref},id);
+    const label=`${rasterNames[r.case]} · ${r.shape} · ${r.cpus} CPU · ${id} · ${signedPct(v.mid)} · ${interval} · ${verdicts[v.result]}`;
+    return `<a class="timeMark result-${v.result}" href="${escape(href)}" title="${label}" aria-label="${label}">
+      ${hash(id)}<span class="timeRail" aria-hidden="true">
+        <i class="timeLimit" style="left:${position(5)}%"></i>
+        <i class="timeRange" style="left:${position(v.lo)}%;width:${position(v.hi)-position(v.lo)}%"></i>
+        <i class="timePoint" style="left:${position(v.mid)}%"></i>
+      </span>
+      <strong>${signedPct(v.mid)}</strong><small>${verdicts[v.result]}</small>
+    </a>`;
+  }
+  $("chartBody").innerHTML=`<p><strong>${rows.length} shared settings</strong> · ${fresh?
+    "Only settings repeated on both builds appear. Each estimate uses 21 process pairs.":
+    "Each estimate uses 61 paired rounds."} The builds ran on different workers.</p>
+    ${rows.length?`<div class="chartLegend"><span>−${limit}%</span><span>0%</span><span>+${limit}%</span></div>
+      <div class="chartRows">${rows.map(([a,b])=>`<div class="chartRow">
+        <strong>${rasterNames[a.case]}<small>${a.shape} · ${a.cpus} CPU${a.cpus===1?"":"s"}</small></strong>
+        <div>${plot(a,0)}${plot(b,1)}</div></div>`).join("")}</div>`:
+      "<p>No settings were repeated on both builds for this filter.</p>"}`;
+  const url=route("evolution",{mode:"release",sample,raster,cores});
+  if(location.hash!==url) history.replaceState(null,"",url);
 }

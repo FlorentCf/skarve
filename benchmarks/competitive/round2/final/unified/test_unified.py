@@ -102,8 +102,83 @@ class Dashboard(unittest.TestCase):
             self.assertEqual(Counter(map(identity, rows)),
                              Counter(map(identity, build.table(v["folder"], "losses"))))
 
-    def test_release(self):
+    def test_brussels_recheck(self):
         new = self.data["release"]
+        prior = self.data["previous"]
+        self.assertEqual(new["sha"][:7],"516d5cc")
+        self.assertEqual(new["parent"],prior["parent"])
+        self.assertEqual(new["folder"],prior["folder"]+"/subset")
+        self.assertEqual((new["jobs"],new["pairs"],new["fields"]),(17,61,309504))
+        self.assertEqual(len(new["layout"]),432)
+        for r in new["layout"]:
+            if r["case"].startswith("brussels_") and r["shape"]=="spread":
+                self.assertEqual(r["bands"],[20,1,14,7])
+        self.assertIsNone(new["first"])
+        self.assertFalse(new["remote"]["errors"] or new["local"]["errors"] or new["surface"]["errors"])
+        self.assertEqual(new["local"]["numeric"]["slots_per_version"],236640)
+        self.assertEqual(new["local"]["current"]["mutations"],98)
+        self.assertEqual(new["local"]["current"]["late_cache"],4)
+        self.assertEqual(new["surface"]["cross_reads"],91)
+        self.assertEqual(new["overlap"],9)
+        self.assertEqual({r["open_requests"] for r in new["remote"]["cold"] if r["mode"]!="plain"},{0})
+        self.assertEqual(new["status"],"HOLD" if new["issues"] else "GO")
+        self.assertTrue(all(r["identical"]==62 for r in new["admin"].values()))
+        def keys(rows):
+            return {(r["case"],r["shape"],int(r["cpus"]),r["reference"]) for r in rows}
+        repeats = [r for r in new["layout"] if "repeat" in r]
+        old = keys(r for r in prior["layout"] if "repeat" in r)
+        required = keys(r for r in new["layout"] if slower(r) or r["reference"]=="rc-skv")
+        self.assertEqual(keys(repeats),required | old)
+        self.assertEqual(len(keys(repeats)),len(repeats))
+        self.assertEqual(len(repeats),101)
+        other = [r for r in new["layout"] if "extra_a_run" in r]
+        self.assertEqual(len(other),24)
+        self.assertEqual({r["reference"] for r in other},{"rc-direct"})
+        self.assertEqual({r["case"] for r in other},{"byte","smooth","noise"})
+        losses = []
+        for worker in ("a","b"):
+            index = "extra_"+worker+"_"
+            losses.append(keys(r for r in other if r[index+"result"]=="loss"))
+            for r in other:
+                self.assertEqual(r[index+"upper"]<20/21,r[index+"result"]=="loss")
+                self.assertAlmostEqual(r[index+"change_pct"],float(next(
+                    row["change_pct"] for row in build.table(new["folder"],"direct-repeats")
+                    if (row["case"],row["shape"],int(row["cpus"]),int(row["run"]))==
+                       (r["case"],r["shape"],r["cpus"],r[index+"run"]))))
+        self.assertEqual(len(losses[0]&losses[1]),new["screen"]["both"])
+        self.assertEqual(len(losses[0]^losses[1]),new["screen"]["one"])
+        self.assertEqual(sum(r["reference"]=="rc-skv" for r in repeats),72)
+        for r in repeats:
+            self.assertEqual(r["repeat_result"]=="loss",r["repeat_high"]<20/21)
+            self.assertEqual(r["repeat_result"]=="win",r["repeat_low"]>1.05)
+        previous = keys(r for r in prior["layout"]
+                        if r["reference"]=="rc-skv" and r.get("repeat_result")=="loss")
+        gate = new["gate"]
+        self.assertEqual(keys(r for r in gate["rows"] if r["primary"]),previous)
+        self.assertEqual((len(previous),gate["n"],gate["rank"]),(4,63,22))
+        for r in gate["rows"]:
+            self.assertEqual(len({w["run"] for w in r["workers"]}),3)
+            values = sorted(s["ratio"] for s in r["samples"])
+            self.assertEqual(len(values),63)
+            self.assertEqual([values[i] for i in [21,31,41]],[r["lower"],r["ratio"],r["upper"]])
+            self.assertEqual(sum(v<20/21 for v in values),r["over"])
+            self.assertEqual(r["over"],sum(w["over"] for w in r["workers"]))
+            self.assertEqual(r["cleared"],r["lower"]>20/21 and all(
+                             w["ratio"]>20/21 for w in r["workers"]))
+        self.assertEqual((new["status"],gate["cleared"],new["studies"]),("HOLD",3,31))
+        self.assertEqual([(r["shape"],r["cpus"],r["over"]) for r in gate["rows"] if not r["cleared"]],
+                         [("last",1,25)])
+        observed = keys(r for r in new["layout"] if r["reference"].startswith("rc-") and (
+                        r.get("repeat_result")=="loss" or r.get("extra_a_result")==r.get("extra_b_result")=="loss"))
+        published = keys(r for r in build.table(new["folder"],"ledger") if r["regression"]=="True")
+        self.assertEqual(observed,published)
+        self.assertEqual(Counter(k[-1] for k in observed),Counter({"rc-skv":2,"rc-direct":6}))
+        self.assertEqual(sum(r.get("extra_c_run") is not None for r in new["layout"]),36)
+        self.assertEqual(sum(r.get("extra_d_run") is not None for r in new["layout"]),36)
+        self.assertTrue(all(r["excludes_over_5"] for r in new["admin"].values()))
+
+    def test_release(self):
+        new = self.data["previous"]
         self.assertEqual(new["sha"][:7], "6f90496")
         self.assertEqual(new["parent"], self.data["final"]["sha"])
         self.assertEqual((new["jobs"],new["pairs"],new["fields"]),(17,61,309504))
