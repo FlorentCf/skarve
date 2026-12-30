@@ -24,9 +24,11 @@ const files = [
   ["Brussels recheck", "round2/final/v060/subset/README.md", "round2/final/v060/subset/METHODS.md", null,
     "Brussels store checks against c49fa75."],
   ["Nine targets", "round2/final/v060/subset/retest/README.md", "round2/final/v060/subset/retest/METHODS.md",
-    "round2/final/v060/subset/retest/LOSSES.md", "Nine performance targets against c49fa75."]
+    "round2/final/v060/subset/retest/LOSSES.md", "Nine performance targets against c49fa75."],
+  ["Offset fix", "round2/final/v060/subset/retest/cursor/README.md", "round2/final/v060/subset/retest/cursor/METHODS.md",
+    "round2/final/v060/subset/retest/cursor/LOSSES.md", "Pointer repair and repeat of the nine targets."]
 ];
-const versions = [...db.versions, last, db.previous, db.subset, db.release].map((item, index) => {
+const versions = [...db.versions, last, db.previous, db.subset, db.retest, db.release].map((item, index) => {
   const [name, report, methods, losses, note] = files[index];
   return {...item, id:short(item.sha), name, report, methods, losses, note,
     status:item.status || "HOLD"};
@@ -133,6 +135,11 @@ function route(view, opts={}, id=selected.id) {
     if (v !== undefined && v !== null && v !== "") query.set(k, v);
   }
   return `#${view}?${query}`;
+}
+// replaceState skips hashchange. Keep the current filters when switching builds.
+function rememberFilters(url) {
+  params = new URLSearchParams(url.split("?")[1]);
+  if (location.hash!==url) history.replaceState(null,"",url);
 }
 function link(text, href, cls="action") {
   return `<a class="${cls}" href="${escape(href)}">${text}</a>`;
@@ -341,8 +348,12 @@ function render() {
     if (selected.layout) setupRelease();
   }
   if (tab==="evolution") setupHistory();
+  if (tab==="checks" && $("readers")) setupReaders();
   $("content").focus({preventScroll:true});
-  if (tab==="checks" && params.get("section")==="guide") {
+  if (tab==="checks" && params.get("section")==="readers" && $("readers")) {
+    $("readers").focus({preventScroll:true});
+    $("readers").scrollIntoView();
+  } else if (tab==="checks" && params.get("section")==="guide") {
     $("guide").focus({preventScroll:true});
     $("guide").scrollIntoView();
   } else window.scrollTo(0,0);

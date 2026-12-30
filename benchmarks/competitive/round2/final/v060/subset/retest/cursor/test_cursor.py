@@ -60,6 +60,29 @@ class Cursor(unittest.TestCase):
         self.assertIn(("byte","spread",1,"default","band256"),actual)
         self.assertTrue({key(r) for r in pairs.targets()}<=actual)
 
+    def test_reader_identity(self):
+        import diagnostic_receipts as diag
+        folder = HERE/"stability"/"a"/"layout-unseen"
+        meta = read_json(folder/"receipt.json")
+        raw = read_json(folder/"probes.json")
+        diag.check_binaries(meta,raw,diag.EXTRA_CLI)
+        # A substituted original CLI, an incorrect reference and a changed mapping must each fail.
+        with self.assertRaisesRegex(ValueError,"binary identity"):
+            diag.check_binaries(meta,raw,diag.SCREEN_CLI)
+        wrong = dict(meta,binaries={**meta["binaries"],"previous.so":diag.LIBRARY})
+        with self.assertRaisesRegex(ValueError,"binary identity"):
+            diag.check_binaries(wrong,raw,diag.EXTRA_CLI)
+        raw["trials"][-1]["mapped"] = "unverified"
+        with self.assertRaisesRegex(ValueError,"live reader mapping"):
+            diag.check_binaries(meta,raw,diag.EXTRA_CLI)
+
+    def test_trial_history(self):
+        import reader_pairs
+        points,_ = reader_pairs.study(RETEST)
+        self.assertEqual(len(points),204)
+        self.assertEqual([sum(p["over_5"] for p in points if p["worker"]==worker)
+                          for worker in ("first","a","b","fresh")],[48,1,0,0])
+
     def test_cancellation_record_is_required(self):
         original=receipts.read_json
         def omit(file):

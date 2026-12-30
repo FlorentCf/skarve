@@ -304,8 +304,7 @@ function setupResults() {
     if (detail!==-1) copy.detail=detail;
     if ($("sort").value!=="study") copy.sort=$("sort").value;
     const url=route("results",copy);
-    params=new URLSearchParams(url.split("?")[1]);
-    if (location.hash!==url) history.replaceState(null,"",url);
+    rememberFilters(url);
     $("table").innerHTML=grid(rows,page,detail);
     $("export").disabled=!rows.length;
     const counts=new Map();

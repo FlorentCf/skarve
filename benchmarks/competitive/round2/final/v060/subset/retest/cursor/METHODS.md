@@ -17,6 +17,10 @@ python -BS cursor_replay.py
 python -BS arithmetic.py
 ```
 
+Run `python -BS reader_pairs.py` for an additional byte comparison of [the reader-level table](READERS.md) and [its series](reader-pairs.csv). This replays both the previous and current first-pass holds using the original trial files. The order and grouping of all samples must reproduce the published medians. To regenerate these two files separately, use `--emit` in a checkout with both outputs absent.
+
+The [diagnostic receipt note](BINARIES.md) records two mismatches of the standalone CLI, which was outside the measured path. The replay reproduces those mismatches, then separately validates the two libraries, the live mappings and the exact records. It never substitutes the original CLI digest for the ones on the supplementary workers.
+
 With NumPy installed, run `python -B cursor_replay.py --arrays` separately. Each replay writes the deterministic exports into a temporary directory, then byte-compares every generated file to the archive. Add `--emit` with a new directory outside the checkout to keep separate output. The arithmetic script checks the time pairs directly without importing the benchmark drivers. None of these commands build or run the engine.
 
 [revision.py](revision.py) checks the source lineage and supplies the candidate and output directory for this process. [cursor_receipts.py](cursor_receipts.py) validates the handoff, the CI attempts, public metadata, recorded binary identities, order of measurement and review, the registered schedules and the workflow Git objects. [source_cursor.py](source_cursor.py) checks the reviewed source text and last-pixel offsets with a separate integer model. The model enumerates every nonempty span ending in the last pixel of four row lengths and two interleaved types. Each four-sample group must end within the last read. A residual sample must start at or before that read. Only an integer offset advances after the last sample. The model checks arithmetic on these fixtures. It does not instrument the compiled loops.

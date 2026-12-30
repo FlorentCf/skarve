@@ -152,10 +152,15 @@ function checks() {
     <div class="panel verify">
       <div class="decision">${badge(v)} <h2>${v.status==="GO"?"Release checks passed":"Release on hold"}</h2></div>
       <p>${v.layout ? releaseNote(v) : v.note} ${v.rows?"Winning speed tests cannot override a wrong answer.":""}</p>
+      ${readerReview(v)}
       ${v.layout ? repeatSummary(v) : ""}
       ${v.review?.status==="open" ? `<p><strong>Why the hold?</strong> The numerical tests passed. In two Rust reducers,
         a pointer can advance too far after the final read. The tests cannot prove the extra space exists.
         ${external(root+"/pull/20#issuecomment-"+v.review.comment,"See the source review")}</p>` : ""}
+      ${v.review?.status==="resolved" ? `<p><strong>Pointer repair verified.</strong> The byte and Float32 loops
+        now calculate the next offset as an integer. A pointer is formed only to read a sample.
+        An independent check covered ${fmt(v.review.spans)} last-row spans.
+        ${source(folderFor(v)+"source_cursor.py","Check the six changes")}</p>` : ""}
       ${v.local ? `<p>${v.local.current.late_cache ?
         "On a cache hit a Rust callback can finish before a late write is detected." :
         "All eight writes during Rust callbacks were detected before the call returned, including cache hits."}
@@ -171,21 +176,35 @@ function checks() {
     </div>${guide()}`;
 }
 
-// All release studies use c49fa75. Show within-worker changes and their intervals only.
+// Keep earlier links for SKV and Direct. A fixed recipe is run on each build itself.
+const comparisons=[
+  ["rc-skv","SKV vs c49fa75"],["rc-direct","Direct vs c49fa75"],
+  ["delta128","SKV vs Delta 128"],["delta256","SKV vs Delta 256"],
+  ["band256","SKV vs Plain 256"],["auto","SKV vs explicit auto"]
+];
+function chartSample(ref,fresh) {
+  if (ref==="rc-skv") return fresh?"fresh":"initial";
+  return (ref==="rc-direct"?"direct":ref)+(fresh?"Fresh":"");
+}
 function releaseHistory() {
-  const field=(k,options,label)=>labelSelect(k,options,label,
-    options.some(([id])=>id===params.get(k)) ? params.get(k) : options[0][0]);
-  return `${title("Release checks over time")}
-    <p>${link("Compare external matchups"+icon("arrow"),route("evolution",{mode:"registered"}))}</p>
+  const valid=(k,options)=>options.find(([id])=>id===params.get(k))?.[0] ?? options[0][0];
+  const sample=params.get("sample");
+  const ref=comparisons.find(([key])=>[chartSample(key,false),chartSample(key,true)].includes(sample))?.[0] || "rc-skv";
+  const repeat=sample===chartSample(ref,true);
+  const rasters=[["","All rasters"],...Object.entries(rasterNames)];
+  const cores=[["","Both budgets"],["1","1 CPU"],["4","4 CPUs"]];
+  return `${title("Release checks over time",
+      `<button id="chartExport" class="btn primary">${icon("download")}Export CSV</button>`)}
+    <div class="historySwitch">${link("Compare external matchups"+icon("arrow"),route("evolution",{mode:"registered"}))}</div>
     <div class="panel spot" id="releaseHistory">
-      <h2>How did each build perform against ${hash("c49fa75")}?</h2>
-      <p>Each point shows the change in query time on one worker. The line shows the simultaneous interval.
-        Left of zero is faster. A confirmed loss lies entirely past the +5% mark.
-        Select a build to open its measurements.</p>
+      <h2 id="historyTitle"></h2>
+      <p>Left of zero is faster. A dot marks the median change in query time.
+        Red means the whole interval lies beyond +5%. Select a build for details.</p>
       <div class="layoutFilters chartFilters">
-        ${field("sample",[["initial","SKV · first pass"],["fresh","SKV · main repeats"],["direct","Direct · first pass"],["directFresh","Direct · main repeats"]],"Study")}
-        ${field("raster",[["","All rasters"],...Object.entries(rasterNames)],"Workload")}
-        ${field("cores",[["","Both budgets"],["1","1 CPU"],["4","4 CPUs"]],"Budget")}
+        ${labelSelect("reference",comparisons,"Comparison",ref)}
+        ${labelSelect("sample",[["initial","First pass"],["fresh","Main repeats"]],"Study",repeat?"fresh":"initial")}
+        ${labelSelect("raster",rasters,"Workload",valid("raster",rasters))}
+        ${labelSelect("cores",cores,"Budget",valid("cores",cores))}
       </div>
       <div id="chartBody" aria-live="polite"></div>
       <div class="refs">${link("Inspect the three-worker checks"+icon("arrow"),
@@ -194,47 +213,164 @@ function releaseHistory() {
 }
 function paintHistory() {
   const val=k=>$("f-"+k).value;
-  const sample=val("sample"), raster=val("raster"), cores=val("cores");
-  const fresh=sample==="fresh" || sample==="directFresh";
-  const ref=sample.startsWith("direct")?"rc-direct":"rc-skv";
-  const versions=[db.previous,db.subset,db.release];
+  const ref=val("reference"), raster=val("raster"), cores=val("cores");
+  const fresh=val("sample")==="fresh", sample=chartSample(ref,fresh);
+  const fixedRecipe=!ref.startsWith("rc-");
+  const versions=[db.previous,db.subset,db.retest,db.release];
   const matches=r=>r.reference===ref && (!cores || +cores===r.cpus) && (!raster || raster===r.case);
-  const rows=db.release.layout.filter(matches).sort((a,b)=>a.case.localeCompare(b.case) || a.cpus-b.cpus);
   const value=r=>({
     mid:fresh?r.repeat:r.change_pct,
     lo:100*(1/(fresh?r.repeat_high:r.upper)-1),
     hi:100*(1/(fresh?r.repeat_low:r.lower)-1),
     result:fresh?r.repeat_result:r.result
   });
-  const group=r=>versions.map(v=>v.layout.find(k=>matches(k) && k.case===r.case && k.cpus===r.cpus && k.shape===r.shape));
   const measured=r=>!fresh || r.repeat!=null;
-  const ends=rows.flatMap(r=>group(r).filter(measured).flatMap(t=>[value(t).lo,value(t).hi]));
+  const group=r=>versions.map(v=>v.layout.find(k=>matches(k) && k.case===r.case && k.cpus===r.cpus && k.shape===r.shape));
+  const rows=db.release.layout.filter(matches).sort((a,b)=>a.case.localeCompare(b.case) || a.cpus-b.cpus)
+    .map(group).filter(series=>series.some(measured));
+  const ends=rows.flat().filter(measured).flatMap(t=>[value(t).lo,value(t).hi]);
   const limit=Math.max(10,Math.ceil(Math.max(0,...ends.map(Math.abs))/5)*5);
   const position=n=>50+50*n/limit;
+  const recipeName=k=>k==="band256"?"Plain 256":layoutChoices[k];
+  const benchmark=fixedRecipe?recipeName(ref):"c49fa75";
+  const method=ref==="rc-direct"?"Direct":"Default SKV";
+  $("historyTitle").textContent=method+" vs "+benchmark+(fixedRecipe?" on each build":"");
   function plot(r,i) {
     const id=short(versions[i].sha);
     if (!measured(r)) return `<div class="timeMark missing">${hash(id)}<span>No main repeat</span></div>`;
     const v=value(r);
     const interval=signedPct(v.lo)+" to "+signedPct(v.hi);
     const href=route("results",{view:"layout",raster:r.case,bands:r.shape,cores:r.cpus,ref},id);
-    const label=`${rasterNames[r.case]} · ${r.shape} · ${r.cpus} CPU · ${id} · ${signedPct(v.mid)} · ${interval} · ${verdicts[v.result]}`;
+    const recipe=fixedRecipe ? recipeName(r.target) : "";
+    const label=`${rasterNames[r.case]} · ${r.shape} · ${r.cpus} CPU · ${id} · ${recipe || method} vs ${benchmark} · ${signedPct(v.mid)} · ${interval} · ${verdicts[v.result]}`;
     return `<a class="timeMark result-${v.result}" href="${escape(href)}" title="${label}" aria-label="${label}">
       ${hash(id)}<span class="timeRail" aria-hidden="true">
         <i class="timeLimit" style="left:${position(5)}%"></i>
         <i class="timeRange" style="left:${position(v.lo)}%;width:${position(v.hi)-position(v.lo)}%"></i>
         <i class="timePoint" style="left:${position(v.mid)}%"></i>
       </span>
-      <strong>${signedPct(v.mid)}</strong><small>${verdicts[v.result]}</small>
+      <strong>${signedPct(v.mid)}</strong><small>${verdicts[v.result]}${recipe?`<span>${recipe}</span>`:""}</small>
     </a>`;
   }
-  $("chartBody").innerHTML=`<p><strong>${rows.length} shared settings</strong> · ${fresh?
-    "Each repeat uses 21 process pairs. Extra workers appear in the detailed results.":
-    "Each estimate uses 61 paired rounds."} The builds ran on different workers.</p>
+  $("chartBody").innerHTML=`<p><strong>${rows.length} ${rows.length===1?"setting":"settings"}</strong> · ${fresh?
+    "21 fresh pairs per repeat. Settings with no repeats are hidden.":
+    "61 pairs per estimate."} Each build ran on a separate worker.</p>
+    ${fixedRecipe?`<p>Each row names the default layout. The opponent is a setting on the same build. ${ref==="band256"||rows.some(series=>series.some(r=>r.target==="band256"))?"Plain 256 uses no predictor. ": ""}${ref==="auto"?
+      "Explicit auto uses the same layout as the default.":"When both layouts match, the comparison measures repeatability."}</p>`:""}
     ${rows.length?`<div class="chartLegend"><span>−${limit}%</span><span>0%</span><span>+${limit}%</span></div>
-      <div class="chartRows">${rows.map(a=>`<div class="chartRow">
+      <div class="chartRows">${rows.map(series=>{
+        const a=series[0];
+        return `<div class="chartRow">
         <strong>${rasterNames[a.case]}<small>${a.shape} · ${a.cpus} CPU${a.cpus===1?"":"s"}</small></strong>
-        <div>${group(a).map(plot).join("")}</div></div>`).join("")}</div>`:
-      "<p>No settings match this filter.</p>"}`;
+        <div>${series.map(plot).join("")}</div></div>`;
+      }).join("")}</div>`:
+      `<p>${fresh?"No main repeats match these settings. Choose First pass to see the original measurements.":"No settings match this filter."}</p>`}`;
+  $("chartExport").disabled=!rows.length;
+  $("chartExport").onclick=()=>downloadCSV(rows.flatMap(series=>series.map((r,i)=>{
+    const build=versions[i];
+    const v=measured(r)? value(r) : null;
+    return {candidate:build.sha,reference_sha:fixedRecipe?build.sha:build.parent,
+      case:r.case,shape:r.shape,bands:r.bands,cpus:r.cpus,target:r.target,reference:ref,
+      study:val("sample"),change_pct:v?.mid,lower_pct:v?.lo,upper_pct:v?.hi,result:v?.result ?? "not measured",
+      candidate_ms:fresh?r.repeat_ms:r.default_ms,reference_ms:fresh?r.repeat_reference_ms:r.reference_ms,
+      run:fresh?r.repeat_run:r.run};
+  })),["candidate","reference_sha","case","shape","bands","cpus","target","reference","study",
+    "change_pct","lower_pct","upper_pct","result","candidate_ms","reference_ms","run"],"history-"+sample);
   const url=route("evolution",{mode:"release",sample,raster,cores});
-  if(location.hash!==url) history.replaceState(null,"",url);
+  rememberFilters(url);
+}
+
+// A long-lived reader pair and independent launches answer different questions.
+const readerNames={first:"First pass",a:"Repeat A",b:"Repeat B",fresh:"Fresh starts"};
+function readerReview(v) {
+  const tests=v.layout?.filter(r=>r.readers);
+  if (!tests?.length) return "";
+  function checkRow(r,worker) {
+    const points=r.readers[worker];
+    const prefix={first:"",a:"control_a_",b:"control_b_",fresh:"repeat_"}[worker];
+    const result=r[prefix+"result"];
+    const change=worker==="fresh"?r.repeat:r[prefix+"change_pct"];
+    const count=points.filter(t=>t.change_pct>5).length;
+    const series=points.map(t=>{
+      const label=`${readerNames[worker]} · ${t.pairs>1?"Start":"Round"} ${t.sample} · ${signedPct(t.change_pct)}`;
+      return `<button title="${label}" aria-label="${label}" class="${t.change_pct>5?"over":""}"
+        tabindex="${t.sample===1?"0":"-1"}"></button>`;
+    });
+    return `<div class="readerSeries" data-worker="${worker}">
+      <strong>${readerNames[worker]}</strong>
+      <div class="readerSamples" role="group" aria-label="${readerNames[worker]}">${series.join("")}</div>
+      <span>${count} / ${points.length} &gt;5%</span>
+      <span class="readerOutcome ${result==="loss"?"downside":""}"><strong>${signedPct(change)}</strong> ${verdicts[result]}</span>
+    </div>`;
+  }
+  return `<div id="readers" tabindex="-1">
+    <h3>Did the first-pass loss repeat?</h3>
+    <p>Each of the first three workers used one pair of readers for 61 rounds.
+      The last worker started 21 pairs of processes, with nine rounds each.
+      Each fresh start shows the median of nine paired ratios. Dividing the two time medians can give a different percentage.
+      Amber marks a slowdown over 5%. Select a mark or use the arrow keys to inspect it.</p>
+    ${tests.map((r,i)=>{
+      const again=[r.control_a_result,r.control_b_result,r.repeat_result].filter(d=>d==="loss").length;
+      const other=r.reference==="rc-skv"?"c49fa75":layoutChoices[r.reference]+" on the same build";
+      const low=signedPct(100*(1/r.repeat_high-1)), high=signedPct(100*(1/r.repeat_low-1));
+      const margin=r.repeat_result==="loss"?"The full interval is beyond the 5% margin.":
+        r.repeat_low>20/21?"That rules out a 5% slowdown on this worker.":"A slowdown over 5% remains possible.";
+      return `<section class="readerCheck">
+        <h3>${rasterNames[r.case]} · ${r.shape} · ${r.cpus} CPU${r.cpus===1?"":"s"}</h3>
+        <p>Default SKV vs ${other}. ${again?`${again} of the three repeats also showed a loss.`:
+          "None of the three repeats confirmed the loss."} The original result still counts under the release rule.</p>
+        ${Object.keys(readerNames).map(k=>checkRow(r,k)).join("")}
+        <div class="readerDetail" aria-live="polite"></div>
+        <p>Fresh starts gave ${signedPct(r.repeat)} with a simultaneous interval from ${low} to ${high}. ${margin}</p>
+        ${v.stability.cli_mismatches?`<p>The timed libraries matched across workers. The separate CLI checksum differed on both extra workers.
+          ${source(folderFor(v)+"BINARIES.md","Binary checks")}</p>`:""}
+        <div class="refs"><button class="btn readerExport">${icon("download")}Export 204 observations</button>
+          ${link("Compare layouts"+icon("arrow"),route("results",{view:"layout",raster:r.case,bands:r.shape,
+            cores:r.cpus,ref:r.reference}))}
+          ${source(folderFor(v)+"STABILITY_RESULTS.md","All intervals")}</div>
+      </section>`;
+    }).join("")}
+  </div>`;
+}
+function setupReaders() {
+  const tests=selected.layout.filter(r=>r.readers);
+  document.querySelectorAll(".readerCheck").forEach((el,i)=>{
+    const test=tests[i];
+    const detail=el.querySelector(".readerDetail");
+    function inspect(button,t,kind) {
+      el.querySelector(".readerSamples .current")?.classList.remove("current");
+      button.classList.add("current");
+      detail.innerHTML=`<strong>${readerNames[kind]} · ${kind==="fresh"?"Start":"Round"} ${t.sample} · ${signedPct(t.change_pct)}</strong>
+        <span>Default ${ms(t.current_ms,4)} vs ${ms(t.reference_ms,4)}</span>
+        <span>CPU ${ms(t.current_cpu_ms,4)} vs ${ms(t.reference_cpu_ms,4)}</span>
+        <span>Logical reads ${fmt(t.current_logical_read)} vs ${fmt(t.reference_logical_read)} bytes</span>
+        ${runLink(t.run)}`;
+    }
+    for (const row of el.querySelectorAll(".readerSeries")) {
+      const kind=row.dataset.worker;
+      const buttons=[...row.querySelectorAll("button")];
+      function go(index) {
+        const button=buttons[index];
+        row.querySelector('button[tabindex="0"]').tabIndex=-1;
+        button.tabIndex=0;
+        inspect(button,test.readers[kind][index],kind);
+      }
+      buttons.forEach((button,j)=>{
+        button.onclick=button.onfocus=()=>go(j);
+        button.onkeydown=e=>{
+          const keys={ArrowLeft:j-1,ArrowRight:j+1,Home:0,End:buttons.length-1};
+          if(!Object.hasOwn(keys,e.key)) return;
+          e.preventDefault();
+          buttons[Math.max(0,Math.min(buttons.length-1,keys[e.key]))].focus();
+        };
+      });
+      if(kind==="first") go(0);
+    }
+    el.querySelector(".readerExport").onclick=()=>{
+      const rows=Object.entries(test.readers).flatMap(([worker,points])=>points.map(t=>({
+        candidate:selected.sha,case:test.case,shape:test.shape,cpus:test.cpus,reference:test.reference,worker,...t
+      })));
+      downloadCSV(rows,Object.keys(rows[0]),selected.id+"-first-pass-"+(i+1));
+    };
+  });
 }

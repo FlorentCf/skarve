@@ -83,11 +83,31 @@ def history():
     return workflow
 
 
+def transport():
+    from public_ledger import job_info
+    directory = HERE/"public/fresh-known"
+    source = read_json(directory/"source.json")
+    first = read_json(HERE/"attempts/52818930652-review.json")
+    second = read_json(directory/"review.json")
+    original, recovered = [job_info(source,record,SHA) for record in (first,second)]
+    must(source["id"]==52815327593 and first["id"]==52818930652 and
+         first["head_sha"]=="c61748765b02597ec4f508d240558f480eadc8d8" and
+         first["unusable_pages"]=={"147":2127} and
+         first["updated_at"]<second["created_at"] and second["id"]==52819404618 and
+         second["head_sha"]=="a18853504355771e3c8a7c0c16d15fb721a58288" and
+         original["pages"]==277 and original["pages"]!=recovered["pages"] and
+         all(original[k]==recovered[k] for k in ("receipt","source","sha256","candidate","driver","study","records")),
+         "Different measurements after fresh-known review retry")
+    return recovered
+
+
 def studies(ci,partial=False):
     with patch.multiple(parent,history=history,PATH=PATH,CHECKS=CHECKS,PROTOCOL=PROTOCOL):
         rows = parent.studies(ci,partial)
     must(all(r["library"]!=read_json(RETEST/"summary.json")["library"] for r in rows),
          "Reused an earlier binary")
+    if any(r["study"]=="fresh-known" for r in rows):
+        transport()
     return rows
 
 

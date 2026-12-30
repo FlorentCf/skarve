@@ -603,7 +603,8 @@ th,td { text-align:left }
 #storePanel .costGrid p { font-size:.86rem; margin:.6em 0 }
 
 .historySwitch { margin:-4px 0 16px }
-.chartFilters { grid-template-columns:1.2fr 1.2fr 1fr; max-width:790px }
+.chartFilters { grid-template-columns:1.5fr 1fr 1.35fr .9fr; max-width:960px }
+.timeMark small span { display:block; font-size:.8rem; color:var(--soft) }
 #chartBody { --workload:200px; --id:72px; --number:95px; --outcome:115px }
 .chartLegend { margin:22px calc(var(--number) + var(--outcome)) 6px calc(var(--workload) + var(--id));
   display:grid; grid-template-columns:repeat(3,1fr); font-size:.8rem; color:var(--soft) }
@@ -628,18 +629,25 @@ th,td { text-align:left }
   transform:translateY(-50%); border-radius:3px }
 .timePoint { width:10px; height:10px; border-radius:50%; transform:translate(-50%,-50%); z-index:1 }
 @media (max-width:880px) {
+  .chartFilters { grid-template-columns:repeat(2,minmax(0,1fr)) }
   #chartBody { --workload:157px; --id:65px; --number:80px; --outcome:95px }
   .timeMark small { margin-left:9px }
 }
 @media (max-width:700px) {
-  .chartFilters { grid-template-columns:1fr 1fr }
-  .chartFilters .field[for="f-sample"] { grid-column:1/-1 }
+
+  .timeMark small span { display:inline; margin-left:8px }
   .chartFilters .field[for="f-raster"] { grid-column:auto }
   #chartBody { --workload:0px; --id:57px; --number:71px; --outcome:0px }
   .chartRow { display:block; font-size:.83rem }
   .chartRow>strong { display:flex; flex-wrap:wrap; justify-content:space-between; margin-bottom:5px }
   .timeMark small { grid-row:2; grid-column:2/4; text-align:right; font-size:.75rem }
   .timeMark { padding:2px 0 }
+}
+
+@media (max-width:520px) {
+  .chartFilters .field[for="f-reference"],.chartFilters .field[for="f-raster"] { grid-column:1/-1 }
+  .chartFilters .field[for="f-cores"] { grid-row:3; grid-column:2 }
+  .chartFilters .field[for="f-sample"] { grid-row:3; grid-column:1 }
 }
 
 #launchPanel { border-top:1px solid var(--line); margin-top:20px; padding-top:21px }
@@ -678,3 +686,36 @@ th,td { text-align:left }
 #storePanel:has(.viewStarts) .launchControls .field { width:min(100%,360px) }
 .timeMark.missing span { grid-column:2/-1; font-size:.8rem }
 .timeMark.missing code { color:var(--soft) }
+
+.gateReason { color:var(--red); text-decoration:underline; font-weight:600 }
+#readers { scroll-margin-top:94px; margin:22px 0 }
+#readers:focus { outline:none }
+.readerCheck { border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-top:14px }
+.readerCheck h3 { font-size:1.04rem }
+.readerCheck p { font-size:.94rem }
+.readerSeries { display:grid; grid-template-columns:104px minmax(0,1fr) 93px 161px; gap:13px;
+  align-items:center; font-size:.86rem; padding:7px 0; border-top:1px solid var(--light) }
+.readerSeries>span { text-align:right }
+.readerOutcome.downside { color:var(--red) }
+.readerSamples { display:flex; align-items:center; min-width:0 }
+.readerSamples button { border-left:1px solid white; height:25px; flex:1 1 0; background:#bcd8d0 }
+.readerSamples button.over { background:#ce8733 }
+.readerSamples button:hover,.readerSamples button.current { outline:2px solid var(--head);
+  outline-offset:1px; border-radius:1px; z-index:1 }
+.readerSamples button:focus-visible { outline:3px solid #1770aa }
+.readerDetail { font-size:.89rem; display:flex; flex-wrap:wrap; gap:4px 19px; background:var(--wash);
+  padding:12px 14px; margin-top:10px; border-radius:6px; color:var(--soft) }
+.readerDetail strong { color:var(--ink) }
+.readerCheck .refs { margin:12px 0 0 }
+@media (max-width:950px) {
+  .readerSeries { grid-template-columns:1fr 1fr minmax(150px,1fr); gap:6px }
+  .readerSamples { grid-row:2; grid-column:1/-1 }
+  .readerSeries>span:not(.readerOutcome) { text-align:center }
+}
+@media (max-width:530px) {
+  .readerCheck { padding:13px }
+  .readerSeries { grid-template-columns:auto auto; gap:4px }
+  .readerSeries>span:not(.readerOutcome) { text-align:left }
+  .readerOutcome { grid-row:1; grid-column:2 }
+  .readerDetail { display:grid; padding:8px; font-size:.83rem }
+}

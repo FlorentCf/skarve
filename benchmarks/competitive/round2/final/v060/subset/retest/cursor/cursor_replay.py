@@ -13,10 +13,8 @@ from stability_retest import first_failure
 def score(jobs,cells,direct,readers):
     required = [r for r in cells if first_failure(r)]
     if required:
-        import stability_retest as check
-        from unittest.mock import patch
-        with patch.multiple(check,PLAN=archive.CHECKS,PROTOCOL=archive.PROTOCOL,PATH=archive.PATH):
-            return check.score(jobs,cells,direct,readers)
+        import diagnostic_receipts
+        return diagnostic_receipts.score(jobs,cells,direct,readers)
     must(not (HERE/"stability").exists(),"Unexpected additional study")
     return dict(panels=[],original=0,runs=0,extra_contrasts=0,again_both=0,again_once=0),[],[]
 
@@ -24,9 +22,13 @@ def score(jobs,cells,direct,readers):
 def report(summary,runs,records,signals):
 
     item, = (r for r in signals if key(r)==("byte","spread",1,"default","band256"))
-    lines = ["# Byte spread on one CPU","",
+    lines = ["# First-pass layout checks","",
         "[Decision](README.md) · [Initial comparisons](layouts.csv) · [Fresh pairs](launches.csv) · "
         "[Previous diagnostics](../STABILITY_RESULTS.md)","",
+        f'Initial failures triggering the [diagnostic protocol](STABILITY.md) · {summary["original"]}. '
+        'The registered first-pass decision cannot be reversed by later measurements. '
+        '[Reader observations](READERS.md) · [Binary checks](BINARIES.md)',"",
+        "## Byte spread on one CPU","",
         "This query reads bands 5, 1, 4 and 2 from SKV files made by the same build. The new default and "
         "explicit band256 use 256-pixel chunks without a predictor. The previous long-lived reader pair "
         "showed +11.55%, followed by +0.47% and −0.31% in two supplementary studies. Its 21 fresh starts "
@@ -52,8 +54,9 @@ def additional(lines,summary,runs,records,signals):
     repeats = [r for r in signals if key(r) in relevant]
     must(len(repeats)==summary["original"] and len(flagged)==3*len(repeats),"Missing fresh counterpart")
     lines += ["","## First-pass checks requiring two more workers","",
-        f'The original rule failed in {len(repeats)} comparisons. Both other workers repeated the loss in '
-        f'{summary["again_both"]} cases. One of the two repeated it in {summary["again_once"]} cases. '
+        ("Neither additional worker confirmed the initial loss at the simultaneous threshold. "
+         if summary["again_both"]==summary["again_once"]==0 else
+         f'Both other workers confirmed {summary["again_both"]} losses. Exactly one confirmed {summary["again_once"]}. ')+
         "The original failures still count. Each study uses 61 pairs, with current results first in each column.",""]
     def rows(items):
         return table(["Query","Opponent","Worker","Default ms","Other ms","Time change","Limits","Result",
@@ -74,6 +77,12 @@ def additional(lines,summary,runs,records,signals):
            [[f'[{r["study"]}]({r["folder"]})',r["variant"].upper(),run(r["source"]),run(r["review"]),r["cpu"],
              " / ".join(str(sum(t["result"]==tag and t["run"]==r["source"] for t in records))
                         for tag in ("win","equivalent","inconclusive","loss"))] for r in runs])
+    must(summary["cli_mismatches"]==2 and summary["identical_reader_libraries"],"Unreported CLI change")
+    lines += ["","**The companion CLI differed on both diagnostic workers.** The inherited check for three "
+              "identical build outputs failed. [The separate receipt check](diagnostic_receipts.py) verifies both "
+              "mapped libraries, every recorded reader mapping, the schedules and the actual CLI hashes. "
+              "These are descriptive library measurements. They cannot overrule the initial failure. "
+              "[Binary evidence](BINARIES.md) · [Reader timings](READERS.md)",""]
     extras = [t for t in records if t["worker"]!="first" and t["result"]=="loss" and not t["original_gate"]]
     lines+=["","## All other losses on the diagnostic workers","",
             "Each worker used the full 144 comparisons for its panel. The historical intervals adjust for "
@@ -90,6 +99,8 @@ def reports(record,jobs,index,costs,builds,signals,sup,fixed):
          "Wrong parent archive")
     output = tables.reports(record,jobs,index,costs,builds,signals,sup,fixed)
     output["CONTROL_RUNS"] = archive.control_table(jobs)
+    # The registered margin is shared with the parent study.
+    output["TARGETS"] = output["TARGETS"].replace("[Rule](FOLLOWUP.md)", "[Rule](../FOLLOWUP.md)")
     def targets(s):
         return {key(r):r for group in ("primary","targets") for r in s[group]["rows"]}
     parent,current = targets(checks),targets(record)
@@ -113,6 +124,12 @@ def reports(record,jobs,index,costs,builds,signals,sup,fixed):
         "received no runner. The [Linux ExactExtract job]("+tables.ORG+"/actions/runs/52795316899/job/163418815068) "
         "hit its 40-minute timeout installing prerequisites before the tests. The retry kept the same commit. "
         "The counts above use the final successful roster. [All attempts](ci-attempts.json) preserve the cancellations.","",
+        f'For {tables.run(52815327593)} the [first readback](attempts/52818930652-review.json) '
+        f'from {tables.run(52818930652)} returned 2,127 characters for page 147 instead of 3,700. '
+        f'The verifier rejected it. {tables.run(52819404618)} recompressed the same artifact with '
+        f'[a different XZ preset]({tables.ORG}/commit/a18853504355771e3c8a7c0c16d15fb721a58288). '
+        'The source ID, receipt and uncompressed SHA-256 digest are identical across the two reviews. '
+        'No timing was rerun. [Diagnostic worker identities](BINARIES.md) cover the separate CLI difference.',"",
         f'All {len(jobs)} independent measurements and their read-only artifact reviews used the public '
         'Ubuntu workflow on the evaluation branch. All jobs used the candidate library with SHA-256 '
         f'`{record["library"]}`.',"",

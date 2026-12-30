@@ -103,7 +103,7 @@ class Dashboard(unittest.TestCase):
                              Counter(map(identity, build.table(v["folder"], "losses"))))
 
     def test_retest(self):
-        new = self.data["release"]
+        new = self.data["retest"]
         old = self.data["subset"]
         self.assertEqual(new["sha"],"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c")
         self.assertEqual(new["parent"],self.data["final"]["sha"])
@@ -116,6 +116,47 @@ class Dashboard(unittest.TestCase):
         self.assertFalse(any(new[k]["errors"] for k in ("remote","fixedRemote","local","surface","spans")))
         self.assertEqual((new["status"],new["review"]["status"]),("HOLD","open"))
         self.assertIn(new["review"]["issue"],new["issues"])
+        self.check_workers(new,old)
+
+    def test_first_pass_holds(self):
+        for v in (self.data["retest"], self.data["release"]):
+            checks = [r for r in v["layout"] if r.get("readers")]
+            self.assertEqual(len(checks),v["stability"]["original"])
+            for r in checks:
+                self.assertTrue(r["first_blocks"])
+                self.assertEqual(r["result"],"loss")
+                self.assertEqual([len(r["readers"][w]) for w in ("first","a","b","fresh")],[61,61,61,21])
+                self.assertEqual(sum(p["change_pct"]>5 for p in r["readers"]["fresh"]),r["launches_over_5"])
+        old, = [r for r in self.data["retest"]["layout"] if r.get("readers")]
+        self.assertEqual([sum(p["change_pct"]>5 for p in old["readers"][w])
+                          for w in ("first","a","b","fresh")],[48,1,0,0])
+
+    def test_cursor(self):
+        new = self.data["release"]
+        old = self.data["retest"]
+        self.assertEqual(new["sha"],"755a6a7d59b70385e6618553d69f1fdd4265665d")
+        self.assertEqual(new["parent"],self.data["final"]["sha"])
+        self.assertEqual(new["folder"],old["folder"]+"/cursor")
+        self.assertEqual((new["studies"],new["fields"],new["jobs"]),(33,309504,17))
+        self.assertEqual(new["local"]["current"]["late_cache"],0)
+        self.assertEqual((new["spans"]["fields"],new["spans"]["cross_reads"]),(55296,48))
+        self.assertEqual((new["remote"]["edge"],new["fixedRemote"]["edge"]),(256,128))
+        self.assertFalse(any(new[k]["errors"] for k in ("remote","fixedRemote","local","surface","spans")))
+        self.assertEqual(new["review"]["status"],"resolved")
+        self.assertEqual((new["review"]["advances_removed"],new["review"]["spans"]),(6,14352))
+        self.assertEqual(new["status"],"HOLD" if new["issues"] else "GO")
+        self.assertTrue(all(v["identical"]==62 for v in new["admin"].values()))
+        if new["status"]=="GO":
+            self.assertTrue(all(v["excludes_over_5"] for v in new["admin"].values()))
+            self.assertEqual(new["stability"]["original"],0)
+            self.assertEqual(new["lossesSummary"]["blocking_comparisons"],0)
+            self.assertEqual((new["gate"]["cleared"],new["targets"]["cleared"]),(4,8))
+        self.assertEqual(len([v for v in new["layout"] if v.get("repeat_result")=="loss" and
+                               v["reference"] not in ("rc-skv","rc-direct","auto",v["target"])]),
+                         new["lossesSummary"]["alternative"])
+        self.check_workers(new,old)
+
+    def check_workers(self,new,old):
         def keys(rows):
             return {(r["case"],r["shape"],int(r["cpus"]),r["reference"]) for r in rows}
         self.assertEqual(len(keys(new["layout"])),432)
@@ -135,7 +176,7 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(reported,keys(r for r in repeats if r["reference"].startswith("rc-") and (
                          r["repeat_result"]=="loss" or r.get("extra_a_result")==r.get("extra_b_result")=="loss")))
         self.assertEqual(len(reported),new["lossesSummary"]["regressions"])
-        self.assertEqual(keys(new["targets"]["rows"]),keys(r for r in build.table(old["folder"],"ledger")
+        self.assertEqual(keys(new["targets"]["rows"]),keys(r for r in build.table(self.data["subset"]["folder"],"ledger")
                                                          if r["regression"]=="True"))
         for data,count,rank in [(new["gate"],6,22),(new["targets"],8,21)]:
             self.assertEqual((len(data["rows"]),data["n"],data["rank"]),(count,63,rank))

@@ -130,7 +130,8 @@ def final_check():
                 admin=admin["results"], run=admin["source"])
 
 
-def release_check(final, *, subset=False, retest=False):
+def release_check(final, *, subset=False, retest=False, cursor=False):
+    retest = retest or cursor
     subset = subset or retest
     folder = "round2/final/v060" + ("/subset" if subset else "")
     target = ("516d5cc6d4847370806bf7aececb871689ce5e3e" if subset else
@@ -138,6 +139,9 @@ def release_check(final, *, subset=False, retest=False):
     if retest:
         folder += "/retest"
         target = "8a91b079d5c5652b2430c2292e8ede65ce8dfb0c"
+    if cursor:
+        folder += "/cursor"
+        target = "755a6a7d59b70385e6618553d69f1fdd4265665d"
     data = read(folder+"/summary.json")
     runs = {r["study"]:r["source"] for r in read(folder+"/runs.json")}
     admin = data["admin"]
@@ -238,8 +242,14 @@ def release_check(final, *, subset=False, retest=False):
             check(sum("fixed_ms" in r for r in layout)==72,"Missing 256 comparison")
             diag = read(folder+"/stability-runs.json")
             match = {r["source"]:r["variant"] for r in diag}
+            if cursor:
+                check(data["stability"]["cli_mismatches"]==len(diag)==2 and
+                      all(record["cli"]!=record["initial_cli"] and not record["same_cli"] and
+                          record["library"]==data["library"] and record["same_libraries"] for record in diag),
+                      "Supplementary CLI difference must be visible")
             check(len(match)==len(diag)==data["stability"]["runs"],"Missing diagnostic")
-            for t in table(folder,"stability"):
+            check(bool(diag)==(ROOT/folder/"stability.csv").is_file(),"Unmatched first-pass study")
+            for t in table(folder,"stability") if diag else ():
                 item = lookup[t["case"],t["shape"],int(t["cpus"]),t["reference"]]
                 check(item["first_blocks"]==(t["original_gate"]=="True"),"Gate mismatch")
                 if t["worker"]=="first":
@@ -314,6 +324,39 @@ def release_check(final, *, subset=False, retest=False):
                 overlap=data["http_overlap"],audit=data["audit"],studies=data["study_count"])
 
 
+def reader_history(*studies):
+    """Match the four raw series for each first-pass hold to the published medians."""
+    selected = {(v["sha"], r["case"], r["shape"], r["cpus"], r["reference"]):r
+                for v in studies for r in v["layout"] if r.get("first_blocks")}
+    for row in table(studies[-1]["folder"],"reader-pairs"):
+        key = (row["candidate"],row["case"],row["shape"],int(row["cpus"]),row["reference"])
+        entry = selected[key]
+        worker = row["worker"]
+        check(worker in ("first","a","b","fresh") and row["panel"]==entry["panel"],"Unknown check")
+        series = entry.setdefault("readers",{}).setdefault(worker,[])
+        check(int(row["sample"])==len(series)+1 and int(row["pairs"])==(9 if worker=="fresh" else 1),
+              "Incorrect trial count")
+        prefix = {"first":"","a":"control_a_","b":"control_b_","fresh":"repeat_"}[worker]
+        values = {k:float(row[k]) for k in ("ratio","change_pct","current_ms","reference_ms",
+                  "current_cpu_ms","reference_cpu_ms","current_logical_read","reference_logical_read",
+                  "current_physical_read","reference_physical_read")}
+        check(int(row["run"])==int(entry[prefix+"run"]) and
+              abs(100*(1/values["ratio"]-1)-values["change_pct"])<1e-8 and
+              (values["ratio"]<20/21)==(row["over_5"]=="True"),"Mismatched reader pair")
+        series.append(dict(**values,sample=int(row["sample"]),pairs=int(row["pairs"]),
+                           run=int(row["run"]),first=row["first"]))
+    for r in selected.values():
+        for worker,prefix in (("first",""),("a","control_a_"),("b","control_b_"),("fresh","repeat_")):
+            samples = r["readers"][worker]
+            current = {"first":"default_ms","fresh":"repeat_ms"}.get(worker,prefix+"current_ms")
+            change = "repeat" if worker=="fresh" else prefix+"change_pct"
+            check(len(samples)==(21 if worker=="fresh" else 61) and
+                  median(p["current_ms"] for p in samples)==r[current] and
+                  median(p["reference_ms"] for p in samples)==r[prefix+"reference_ms"] and
+                  abs(median(p["change_pct"] for p in samples)-r[change])<1e-8,
+                  "Incorrect reader medians")
+
+
 def model():
     final = final_check()
     codes = {"": 0}
@@ -338,8 +381,11 @@ def model():
                     "observed_sustained", "min_build_ms", "max_build_ms")}
             rows.append(pack(row, codes))
         versions.append(dict(sha=sha, folder=folder, rows=rows, prices=prices))
+    retest = release_check(final,retest=True)
+    release = release_check(final,cursor=True)
+    reader_history(retest,release)
     return dict(source=SOURCE, final=final, previous=release_check(final),
-                subset=release_check(final,subset=True), release=release_check(final,retest=True),
+                subset=release_check(final,subset=True), retest=retest, release=release,
                 versions=versions, labels=labels, codes=list(codes),
                 categories=CATEGORIES, measures=MEASURES)
 

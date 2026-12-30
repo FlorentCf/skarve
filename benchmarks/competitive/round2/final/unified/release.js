@@ -29,9 +29,12 @@ function releaseNote(v) {
       ? `${direct} Direct and ${losses.length-direct} SKV settings were over 5% slower than c49fa75.`
       : "No confirmed losses against c49fa75 in the repeat tests.";
     if (v.targets) {
-      const review=v.review.status==="open" ? " The Rust pointer check is open." : "";
+      const review=v.review.status==="open" ? " The Rust pointer check is open." : " The Rust pointer check passed.";
       const n=v.stability.original;
-      const gate=n===1?"One initial layout check failed.":n?n+" initial layout checks failed.":"Initial layout checks passed.";
+      const failure=v.layout.find(r=>r.first_blocks);
+      const what=n===1?`First-pass hold on ${rasterNames[failure.case]} · ${failure.shape} · ${failure.cpus} CPU${failure.cpus===1?"":"s"}.`:
+        `${n} first-pass checks failed.`;
+      const gate=n?link(what,route("checks",{section:"readers"},v.id),"gateReason"):"Initial layout checks passed.";
       const count=v.layout.filter(r=>otherLayout(r) && r.repeat_result==="loss").length;
       const linkText=count ? " "+see(v,{view:"layout",ref:"other",slow:"loss"},
         `Default SKV lost to another layout in ${count} ${count===1?"case":"cases"}.`,"layoutLoss") : "";
@@ -54,9 +57,10 @@ function repeatSummary(v) {
   return `${v.targets ? `<p>All 144 version comparisons had fresh repeats. Two more workers checked each of
     the 24 Direct and 24 default SKV settings on held-out rasters. Each setting counts once, even when multiple workers found a loss.
     ${regressionLink(v)} ${source(folderFor(v)+"LOSSES.md","Loss ledger")}</p>
-    <p>${link("Inspect first-pass failures"+icon("arrow"),route("results",{view:"layout",ref:"all",slow:"initialGate"}))}.
-    The original rule checks timing against the same physical layout and the earlier one-byte default.
-    Two extra runs tested whether the first result persisted.
+    <p>${v.stability.original ? link("Inspect first-pass failures"+icon("arrow"),
+         route("results",{view:"layout",ref:"all",slow:"initialGate"}))+
+         ". Additional runs tested whether the first result persisted." :
+         "The first-pass checks passed against the matching layout and the earlier one-byte default."}
     ${source(folderFor(v)+"STABILITY_RESULTS.md","Replication details")}</p>
     <p>${v.gate.cleared} of 4 Brussels checks and ${v.targets.cleared} of 8 previous losses cleared the margin.
     The nine targets include the last band on one CPU in Brussels. The other three Brussels checks guard earlier gains.
@@ -229,6 +233,9 @@ function paintLayouts() {
     <p>Positive means slower. Amber in Change means the first estimate was over 5% slower. Red in Repeat means a confirmed loss.
       ${ref==="rc-skv" || ref==="rc-direct" ? "The opponent here is Skarve c49fa75." : "These comparisons include different Skarve settings."}
       The 302 wins were against other tools on 23155a0.</p>
+    ${comparisons.some(([key])=>key===ref)?
+      `<p>${link("Compare this study across builds"+icon("arrow"),route("evolution",{mode:"release",
+          sample:chartSample(ref,["repeated","over","loss","uncertain"].includes(slow)),raster:task,cores:cpu}))}</p>`:""}
     <details class="reading"><summary>How to read a repeat</summary>
       <p>Every initial slowdown above 5% was checked again with 21 fresh process pairs. Each launch counts once.
         A loss requires the full simultaneous interval below 20/21×. A dash means this row was outside the repeat selection.
@@ -255,7 +262,7 @@ function paintLayouts() {
     selected.id+"-layouts");
   const state={view:"layout",ref,raster:task,cores:cpu,bands:shape,slow};
   const url=route("results",state);
-  if(location.hash!==url) history.replaceState(null,"",url);
+  rememberFilters(url);
 }
 
 function httpView() {
@@ -343,6 +350,11 @@ function previousEstimate(r) {
 }
 function storeView() {
   const g=selected.gate, latestCheck=selected.targets, rows=targetRows(selected);
+  const prior=selected.sha===db.release.sha?targetRows(db.retest):null;
+  const previousCell=r=>{
+    const old=prior.find(k=>k.case===r.case && k.shape===r.shape && k.cpus===r.cpus && k.method===r.method);
+    return `<td>${signedPct(old.change_pct)}<small>63 pairs · ${old.cleared?"Pass":"Open"}</small></td>`;
+  };
   const passed=latestCheck?targetCount(selected):g.cleared, n=latestCheck?9:4;
   const heading=latestCheck?"Release targets":"Brussels stores";
   return `${title(`${heading} ${hash(selected.id)}`,
@@ -354,9 +366,10 @@ function storeView() {
       <p>Each build ran against ${hash("c49fa75")} on the same machine as its baseline.
         Negative means faster. A pass rules out a slowdown of 5% or more for this check.
         ${latestCheck?`The first nine rows cover the open Brussels check and eight confirmed losses on ${hash("516d5cc")}.
-        The controls track previous gains and all-band performance. Select a workload to inspect all 63 starts.`:"All-band queries are extra controls."}</p>
+        The controls track previous gains and all-band performance. ${prior?
+           "Each percentage is relative to c49fa75. The interval and margin refer to "+selected.id+". ":""}Select a workload to inspect all 63 starts.`:"All-band queries are extra controls."}</p>
       <div class="matrixScroll costGrid" role="region" aria-label="${heading}" tabindex="0">
-        <table><thead><tr><th>${latestCheck?"Workload":"Bands and CPU"}</th><th>${latestCheck?"516d5cc":"6f90496"} repeat</th><th>${selected.id} repeat</th>
+        <table><thead><tr><th>${latestCheck?"Workload":"Bands and CPU"}</th><th>${latestCheck?"516d5cc":"6f90496"} repeat</th>${prior?`<th>${short(db.retest.sha)} repeat</th>`:""}<th>${selected.id} repeat</th>
           <th>Interval</th><th>5% check</th><th>Paired timings</th></tr></thead>
           <tbody>${rows.map((r,i)=>{
             const ref=storeMatch(r,selected);
@@ -365,7 +378,7 @@ function storeView() {
             const kind=isTarget(selected,r)?(latestCheck?"Target":"Release check"):"Control";
             return `<tr>
               <th scope="row">${latestCheck?`<button class="viewStarts" data-target="${i}">${label}</button>`:label}<small>${kind}</small></th>
-              ${previousEstimate(r)}
+              ${previousEstimate(r)}${prior?previousCell(r):""}
               <td class="${r.result==="win"?"upside":r.result==="loss"?"downside":""}">${signedPct(r.change_pct)}
                 <small>${r.over} of 63 over +5%</small></td>
               <td>${change(r.upper)} to ${change(r.lower)}</td>
@@ -433,7 +446,7 @@ function paintStarts() {
       button.setAttribute("aria-pressed",String(button.dataset.target===selectedRow));
     }
     const url=route("results",{view:"stores",target:selectedRow});
-    if (location.hash!==url) history.replaceState(null,"",url);
+    rememberFilters(url);
   }
   const samples=setting.samples.map(r=>({...r,change_pct:100*(1/r.ratio-1)}));
   const values=samples.map(r=>r.change_pct);
