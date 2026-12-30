@@ -1,0 +1,7 @@
+# Confirm the Direct signals on independent workers
+
+The [initial unseen grid](https://github.com/FlorentCf/skarve/actions/runs/52731773481) showed six Direct losses, including three multi-band noise queries on four CPUs. For those three the median logical read volume was about 10.19 MB on `516d5cc` versus 7.73 MB on `c49fa75`. The byte and noise inputs are pixel-interleaved LZW. The smooth input uses band interleaving. This observation motivates a separate check of reproducibility across runners. It cannot identify a causal change in the engine.
+
+Before observing the main repeat, register two additional full Direct screens. Keep **all 24** held-out settings on each new worker, covering byte, smooth and noise, all four band selections and both worker budgets. Use the same input oracle and [clock](../replicate060.py), 21 fresh launches, one warm-up and nine timed pairs per launch. No SKV build is needed for either reader. Preserve each worker separately. Retain the main selection and its decision rule in full.
+
+Show the two-sided simultaneous sign intervals over the 24 settings on each new worker. A loss reproduced on both extra workers is independently sufficient reason to hold the candidate. A single adverse worker is a portability warning. Neither worker can erase a failing original gate. Also report elapsed time, CPU time and logical-read counts by worker. Order splits and those process counts are descriptive. No direct comparison with another engine is implied.

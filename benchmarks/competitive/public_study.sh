@@ -29,12 +29,12 @@ case "${STUDY:?}" in
         components=(py engine)
         series=()
         ;;
-    layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen|fresh-stores-a|fresh-stores-b)
-        [[ $STUDY != fresh-stores-* || $CANDIDATE == "$subset_sha" ]]
+    layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen|fresh-stores-a|fresh-stores-b|fresh-direct-a|fresh-direct-b)
+        [[ ( $STUDY != fresh-stores-* && $STUDY != fresh-direct-* ) || $CANDIDATE == "$subset_sha" ]]
         [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
         if [[ $STUDY == layout-belgium || $STUDY == fresh-belgium || $STUDY == fresh-stores-* ]]; then components+=(gdal); fi
-        if [[ $STUDY != layout-unseen && $STUDY != fresh-unseen ]]; then reference=(landsat weather stack); fi
+        if [[ $STUDY != layout-unseen && $STUDY != fresh-unseen && $STUDY != fresh-direct-* ]]; then reference=(landsat weather stack); fi
         series=()
         ;;
     final-admin)
@@ -365,7 +365,7 @@ case "$1" in
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
-        if [[ $STUDY == next-unseen || $STUDY == layout-unseen || $STUDY == fresh-unseen ]]; then
+        if [[ $STUDY == next-unseen || $STUDY == layout-unseen || $STUDY == fresh-unseen || $STUDY == fresh-direct-* ]]; then
             echo "Transfer grids and answers generated together on this worker"
             exit 0
         fi
@@ -418,6 +418,9 @@ case "$1" in
             if [[ $STUDY == remote-repeat ]]; then probe=remote060; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$root/round2/final/v060/$probe.py" "$work" "$work/probes.json"
+        elif [[ $CANDIDATE == "$subset_sha" && $STUDY == fresh-direct-* ]]; then
+            phase="repeat the complete Direct grid after the unseen signals"
+            "$py" -B "$subset/direct516.py" "$work" "$work/probes.json"
         elif [[ $CANDIDATE == "$subset_sha" && $STUDY == fresh-* ]]; then
             phase="repeat the registered 516d5cc process pairs"
             "$py" -B "$subset/fresh516.py" "$work" "$work/probes.json"
