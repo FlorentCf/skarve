@@ -30,7 +30,7 @@ LIMIT = 64 << 20
 # The RC indexes use this exact roster to check for missing workers.
 DIAGNOSTICS=("probes","challenge","effects","versions","reopens","footprint","imports","affine","bands","partitions","prefixes")
 
-EXPERIMENTS=("fresh-direct-a","fresh-direct-b","local516","query516","fresh-stores-a","fresh-stores-b","fresh-known","fresh-belgium","fresh-unseen",
+EXPERIMENTS=("spans-check","fresh-direct-a","fresh-direct-b","local516","query516","fresh-stores-a","fresh-stores-b","fresh-known","fresh-belgium","fresh-unseen",
              "surface060","layout-belgium","layout-known","layout-unseen",
              "final-admin","final-transfer","round-admin","next-gate","next-depth","next-extent","next-metadata","next-primary","next-fixed","next-horizon","next-retention","next-arrivals","next-coverage","next-sparse",
              "next-startup","next-belgium","next-known","next-unseen","next-factors","next-positions","next-indexes","next-smoke",
@@ -39,7 +39,7 @@ EXPERIMENTS=("fresh-direct-a","fresh-direct-b","local516","query516","fresh-stor
 # Keep the round-two single-library roster stable. The release-specific recorder
 # adds its two HTTP studies only for that evaluation. Both use the same receipt checks.
 PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("round-identity","round-step","round-orthogonal")
-RELEASE_HTTP=("remote060","remote-repeat")
+RELEASE_HTTP=("remote060","remote-repeat","remote-128")
 ALL_PROBES=PROBE_STUDIES+RELEASE_HTTP
 
 

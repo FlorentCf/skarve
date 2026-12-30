@@ -15,36 +15,43 @@ release_sha=6f9049602db87bdf02b486204a801ac706319d21
 final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 subset_sha=516d5cc6d4847370806bf7aececb871689ce5e3e
 subset="$root/round2/final/v060/subset"
+retest_sha=8a91b079d5c5652b2430c2292e8ede65ce8dfb0c
+retest="$subset/retest"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    spans-check|remote-128)
+        [[ $CANDIDATE == "$retest_sha" ]]
+        components=(py engine)
+        series=()
+        ;;
     local516|query516)
-        [[ $CANDIDATE == "$subset_sha" ]]
+        [[ $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]
         components=(py engine)
         series=()
         ;;
     surface060|remote060|remote-repeat)
         [[ $STUDY != remote060 || $CANDIDATE == "$release_sha" ]]
-        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
+        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]
         components=(py engine)
         series=()
         ;;
     layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen|fresh-stores-a|fresh-stores-b|fresh-direct-a|fresh-direct-b)
-        [[ ( $STUDY != fresh-stores-* && $STUDY != fresh-direct-* ) || $CANDIDATE == "$subset_sha" ]]
-        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
+        [[ ( $STUDY != fresh-stores-* && $STUDY != fresh-direct-* ) || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]
+        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]
         components=(py engine)
         if [[ $STUDY == layout-belgium || $STUDY == fresh-belgium || $STUDY == fresh-stores-* ]]; then components+=(gdal); fi
         if [[ $STUDY != layout-unseen && $STUDY != fresh-unseen && $STUDY != fresh-direct-* ]]; then reference=(landsat weather stack); fi
         series=()
         ;;
     final-admin)
-        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
+        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]
         components=(py engine)
         reference=(admin)
         series=()
         ;;
     final-transfer)
-        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
+        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]
         components=(py engine)
         series=()
         ;;
@@ -55,7 +62,7 @@ case "${STUDY:?}" in
         series=()
         ;;
     round-identity|round-step|round-orthogonal)
-        [[ $CANDIDATE == "$subset_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$final_sha" || $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]
+        [[ $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$final_sha" || $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]
         components=(py engine)
         series=()
         ;;
@@ -282,13 +289,13 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == layout-* || $STUDY == fresh-* || $STUDY == surface060 || $STUDY == local516 || $STUDY == query516 ]]; then
+        if [[ $STUDY == layout-* || $STUDY == fresh-* || $STUDY == surface060 || $STUDY == local516 || $STUDY == query516 || $STUDY == spans-check ]]; then
             phase="build the approved layout control"
             CANDIDATE="$final_sha" bash "$root/env/install.sh" "$work/previous" engine
         elif [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
             phase="build the frozen same-worker control"
             control=23155a0104652c80d4603c5bdca6d126e077a106
-            if [[ ( $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ) && $STUDY == final-admin ]]; then control="$final_sha"; fi
+            if [[ ( $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ) && $STUDY == final-admin ]]; then control="$final_sha"; fi
             CANDIDATE="$control" bash "$root/env/install.sh" "$work/previous" engine
             if [[ $STUDY == final-transfer ]]; then
                 for src in "$work/engine" "$work/previous/engine"; do
@@ -302,7 +309,7 @@ case "$1" in
                 --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
         elif [[ $STUDY == next-* ]]; then
             phase="build the frozen RC for paired control and backward reads"
-            if [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]; then
+            if [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" || $CANDIDATE == "$retest_sha" ]]; then
                 case "$STUDY" in
                     next-gate|next-smoke|next-depth|next-extent|next-metadata) ;;
                     *) exit 2 ;;
@@ -331,7 +338,7 @@ case "$1" in
             done
             cc -O2 -Wall -Wextra -Werror "$root/cli_meter.c" -o "$work/meter"
         fi
-        if [[ $STUDY == query516 || $STUDY == round-identity || $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
+        if [[ $STUDY == query516 || $STUDY == round-identity || $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat || $STUDY == remote-128 ]]; then
             phase="install the candidate's locked Node binding dependency"
             npm ci --no-audit --no-fund --ignore-scripts --prefix "$work/engine/bindings/node"
             if [[ $STUDY == query516 ]]; then
@@ -356,7 +363,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == query516 || $STUDY == local516 || $STUDY == remote060 || $STUDY == remote-repeat || $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == spans-check || $STUDY == remote-128 || $STUDY == query516 || $STUDY == local516 || $STUDY == remote060 || $STUDY == remote-repeat || $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -402,7 +409,16 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == local516 || $STUDY == query516 ]]; then
+        if [[ $CANDIDATE == "$retest_sha" && ( $STUDY == local516 || $STUDY == query516 ||
+                $STUDY == next-* || $STUDY == round-* || $STUDY == final-* || $STUDY == surface060 ||
+                $STUDY == remote-repeat || $STUDY == remote-128 || $STUDY == spans-check ||
+                $STUDY == layout-* || $STUDY == fresh-* ) ]]; then
+            phase="verify the frozen candidate with the registered release drivers"
+            if [[ $STUDY != final-admin && $STUDY != layout-* && $STUDY != fresh-* ]]; then
+                export PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so"
+            fi
+            "$py" -B "$retest/driver.py" measure "$work" "$work/probes.json"
+        elif [[ $STUDY == local516 || $STUDY == query516 ]]; then
             phase="check compact local zones, immutable SKV and concurrent reads"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
                 "$py" -B "$subset/$STUDY.py" "$work" "$work/probes.json"
@@ -515,7 +531,9 @@ case "$1" in
         if [[ $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             recorder="$root/round2/final/v060/record060.py"
         fi
-        if [[ $CANDIDATE == "$subset_sha" && $STUDY == remote-repeat ]]; then
+        if [[ $CANDIDATE == "$retest_sha" && ( $STUDY == remote-repeat || $STUDY == remote-128 ) ]]; then
+            "$py" -B "$retest/driver.py" record "$work" "$PWD/scratch/locked"
+        elif [[ $CANDIDATE == "$subset_sha" && $STUDY == remote-repeat ]]; then
             "$py" -B "$subset/run516.py" record "$work" "$PWD/scratch/locked"
         else
             "$py" -B "$recorder" "$work" "$PWD/scratch/locked" "${series[@]}"

@@ -1,0 +1,17 @@
+# Independent recheck of the nine performance targets
+
+Use the [handed-off object](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8226682483) `8a91b079d5c5652b2430c2292e8ede65ce8dfb0c`. Compare it to `c49fa75d281e2b8d934fb5c1d5bd436eee02842f`, the last approved version. The [preceding result](../README.md) defines the targets. First verify both green job sets and the source audit. Only use the existing manual study workflow on standard Ubuntu public runners, with read-only public artifact reviews. Preserve the previous receipts and the unsuccessful attempts. No engine changes.
+
+## Correctness before timings
+
+Use [the inherited controls](../PLAN.md), including the older failing controls, HTTP fixtures, unaligned prefixes, local file identity, concurrent reads and the exact boundary, affine, class, rank, plan and binding checks. Repeat both query bindings. All eight writes during Rust callbacks must now be rejected at the call itself, even on cache hits. Keep the final identity checks. Test the 512 × 512 HTTP fixture using both the revised default and the previous 128-pixel layout. Keep the corrected parser, signed URLs and quarantine checks.
+
+The new layout expectation for multi-band, multi-byte inputs is 128 only when **both** width and height exceed 512 pixels. Otherwise expect 256. Byte grids keep no predictor, multi-byte grids use byte delta for deflate. Validate the original 13 grids plus 12 additional cases including width or height 511, 512 and 513 and both narrow orientations. Compare explicit auto and the matching fixed layout, every sample and mask, and read new files using the approved release.
+
+For each of four interleaved TIFFs, compare 32 polygons to exact rational clipping on an eighth-pixel lattice. Include missing samples, full tiles, reversed bands, 15, 16 and 17 corners, four-tile crossings, groups of four and tails at the final pixel. Measure no time. Use one and four CPUs, Direct, both SKV edges and the reusable plan. Check all six fields and separate sum, minimum and maximum requests. Require exact extrema and integer support. The absolute bound on the other fields is `1e-10 + 1e-12 × abs(reference)`. Report cross-version differences separately. Require no changes by thread count.
+
+A numerical or identity failure blocks sign-off. Treat the [pointer precondition](https://github.com/FlorentCf/skarve/pull/20#issuecomment-8226600237) separately. Successful runs cannot demonstrate that every pointer operation is defined. Report performance on the frozen object if the observed controls pass, even if source review still prevents release.
+
+## Performance
+
+Use the unchanged [61-pair screen](../../PLAN.md), three admin controls and all 432 comparisons across 72 stack settings. Preserve the historical input answers, stage boundaries, actual worker assignments, scheduled order and every individual result. Lock the repeat selections and rules on this branch before their corresponding measurements. Repeat **at least** every earlier selected contrast, all default SKV and Direct version comparisons, and any new initial signal above 5%. Always repeat the four designated Brussels settings, including band 20 on one CPU, and all eight other regressions, on three workers each. Keep the earlier [Brussels decision](../FOLLOWUP.md) and [two Direct worker checks](../DIRECT.md). Report changes against the approved version separately from other storage recipes on this candidate. This is a release review and adds no matchups to the archived 302 wins.
