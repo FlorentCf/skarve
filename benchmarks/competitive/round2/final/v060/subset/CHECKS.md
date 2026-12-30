@@ -21,6 +21,14 @@
 
 **Low-level behavior changed.** In four of eight write-inside-callback cases the candidate returned from a cached Rust tile visit before reporting the change. The earlier reader rejected those changes inside the primitive. Both builds blocked all eight on the final check. The [local contract](LOCAL.md) and [extra application check](QUERY.md) distinguish those two boundaries. Rust callers should check the identity at the end of the scan before using a result.
 
+## Query boundaries after a local change
+
+[Source](https://github.com/FlorentCf/skarve/actions/runs/52732135977) · [Artifact review](https://github.com/FlorentCf/skarve/actions/runs/52733970627) · [Full records](public/query516) · [Test design](QUERY.md)
+
+The supplemental application check found **no release of a changed result** on either version. For each binary, Python refused 36 of 36 changes and Node refused 48 of 48. These counts include 12 Node `withVerifiedQuery` callbacks that changed the file after reading the window. All 12 failed before returning the provisional answer and closed the source. All 84 affected handles remained blocked after restoring the file. Reopening succeeded. Clean transactions and the sum checks agreed with the independent oracle.
+
+This covers local requests for windows, single polygons and 16-area tables with masks and NoData at both 128 and 256. It tests deliberate changes at known points. It does not prove that every possible concurrent write or filesystem behaves identically. The Rust difference above remains relevant to direct consumers of the low-level visitor.
+
 ## Rwanda admin, one CPU
 
 [Source](https://github.com/FlorentCf/skarve/actions/runs/52731759563) · [Artifact review](https://github.com/FlorentCf/skarve/actions/runs/52733288005) · [Complete worker records](public/final-admin)
