@@ -16,6 +16,13 @@ final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    layout-known|layout-belgium|layout-unseen)
+        test "$CANDIDATE" = "$release_sha"
+        components=(py engine)
+        if [[ $STUDY == layout-belgium ]]; then components+=(gdal); fi
+        if [[ $STUDY != layout-unseen ]]; then reference=(landsat weather stack); fi
+        series=()
+        ;;
     final-admin)
         [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" ]]
         components=(py engine)
@@ -261,7 +268,10 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
+        if [[ $STUDY == layout-* ]]; then
+            phase="build the approved layout control"
+            CANDIDATE="$final_sha" bash "$root/env/install.sh" "$work/previous" engine
+        elif [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
             phase="build the frozen same-worker control"
             control=23155a0104652c80d4603c5bdca6d126e077a106
             if [[ $CANDIDATE == "$release_sha" && $STUDY == final-admin ]]; then control="$final_sha"; fi
@@ -338,13 +348,13 @@ case "$1" in
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
-        if [[ $STUDY == next-unseen ]]; then
+        if [[ $STUDY == next-unseen || $STUDY == layout-unseen ]]; then
             echo "Transfer grids and answers generated together on this worker"
             exit 0
         fi
         phase="reference answers"
         "$py" "$root/oracle.py" --work "$work/frozen" --output "$work/ref" --cases "${reference[@]}"
-        if [[ $STUDY == bands || $STUDY == next-belgium || $STUDY == next-positions ]]; then
+        if [[ $STUDY == bands || $STUDY == layout-belgium || $STUDY == next-belgium || $STUDY == next-positions ]]; then
             phase="reproduce Belgium's two original rasters and three all-band references"
             base="$work/brussels"
             mkdir -p "$base"
@@ -375,7 +385,10 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $CANDIDATE == "$release_sha" && ( $STUDY == final-* || $STUDY == round-* || $STUDY == next-* ) ]]; then
+        if [[ $STUDY == layout-* ]]; then
+            phase="paired automatic SKV selection"
+            "$py" -B "$root/round2/final/v060/layout060.py" "$work" "$work/probes.json"
+        elif [[ $CANDIDATE == "$release_sha" && ( $STUDY == final-* || $STUDY == round-* || $STUDY == next-* ) ]]; then
             phase="repeat the locked panel on v0.6.0"
             if [[ $STUDY != final-admin ]]; then
                 export PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so"
