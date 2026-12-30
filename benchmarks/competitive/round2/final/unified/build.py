@@ -130,6 +130,52 @@ def final_check():
                 admin=admin["results"], run=admin["source"])
 
 
+def release_check(final):
+    folder = "round2/final/v060"
+    data = read(folder+"/summary.json")
+    runs = {r["study"]:r["source"] for r in read(folder+"/runs.json")}
+    admin = data["admin"]
+    check(data["candidate"]=="6f9049602db87bdf02b486204a801ac706319d21" and
+          data["baseline"]==final["sha"] and data["verdict"] in ("GO","HOLD") and
+          runs["final-admin"]==admin["source"], "Unexpected release check")
+    layout = []
+    for name in ("layouts","direct"):
+        for record in table(folder,name):
+            row = {k:float(record[k]) for k in (
+                "default_ms","reference_ms","ratio","lower","upper","change_pct")}
+            row.update({k:record[k] for k in ("panel","case","shape","result")})
+            row.update(run=runs["layout-"+row["panel"]], cpus=int(record["cpus"]),
+                       target=record.get("target","direct"),reference=record.get("reference","rc-direct"))
+            for k in ("default_build_ms","reference_build_ms","bytes","reference_bytes"):
+                if record.get(k):
+                    row[k] = float(record[k])
+            check(row["lower"]<=row["ratio"]<=row["upper"] and
+                  (row["ratio"]<20/21)==(record["slower_5"]=="True"),"Invalid layout result")
+            layout.append(row)
+    check(len(layout)==432 and len({(r["case"],r["cpus"],r["shape"],r["reference"])
+          for r in layout})==432, "Missing layout comparison")
+    lookup = {(r["case"],r["shape"],r["cpus"],r["reference"]):r for r in layout}
+    for repeat in table(folder,"signals"):
+        item = lookup[repeat["case"],repeat["shape"],int(repeat["cpus"]),repeat["reference"]]
+        check(item["ratio"]<20/21 and "repeat" not in item and
+              item["change_pct"]==float(repeat["initial_change"]), "Mismatched fresh-process pair")
+        item.update(repeat=float(repeat["change_pct"]), repeat_result=repeat["result"],
+                    repeat_run=int(repeat["run"]),repeat_low=float(repeat["lower"]),
+                    repeat_ms=float(repeat["current_ms"]),repeat_reference_ms=float(repeat["reference_ms"]),
+                    launches_over_5=int(repeat["launches_over_5"]),
+                    repeat_high=float(repeat["upper"]))
+    check(all((r["ratio"]<20/21)==("repeat" in r) for r in layout),
+          "Incomplete public follow-up")
+    return dict(sha=data["candidate"],parent=data["baseline"],status=data["verdict"],
+                issues=data["issues"],jobs=sum(data["release"]["passed"]),steps=data["steps"]["checked"],
+                fixed=data["steps"]["delta"]["repaired"],ids=data["identity"]["unique"],
+                budgets=sum(data["identity"]["budget"].values()), blocks=data["blocks"],
+                extra=data["extra"]["geometry"]["checked"],controls=data["controls"],pairs=61,
+                fields=admin["fields"],admin=admin["results"],run=admin["source"],layout=layout,
+                remote=data["remote"],first=data["initial_remote"],surface=data["surface"],
+                overlap=data["http_overlap"],audit=data["audit"],studies=data["study_count"])
+
+
 def model():
     final = final_check()
     codes = {"": 0}
@@ -154,7 +200,7 @@ def model():
                     "observed_sustained", "min_build_ms", "max_build_ms")}
             rows.append(pack(row, codes))
         versions.append(dict(sha=sha, folder=folder, rows=rows, prices=prices))
-    return dict(source=SOURCE, final=final, versions=versions, labels=labels, codes=list(codes),
+    return dict(source=SOURCE, final=final, release=release_check(final), versions=versions, labels=labels, codes=list(codes),
                 categories=CATEGORIES, measures=MEASURES)
 
 
@@ -168,7 +214,7 @@ def render():
     payload = compact(data).replace("],[", "],\n[").replace("<", "\\u003c")
     html = (HERE / "template.html").read_text(encoding="utf-8")
     scripts = [(HERE / name).read_text(encoding="utf-8").rstrip()
-               for name in ("app.js", "results.js", "history.js")]
+               for name in ("app.js", "results.js", "history.js", "release.js")]
     for tag, body in (("DATA", payload), ("STYLE", (HERE / "style.css").read_text(encoding="utf-8")),
                       ("APP", "\n\n".join([*scripts, "render();"]))):
         marker = "@@" + tag + "@@"

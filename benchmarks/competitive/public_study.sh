@@ -483,7 +483,11 @@ case "$1" in
             done
         fi
         phase="verify records"
-        "$py" -B "$root/public_record.py" "$work" "$PWD/scratch/locked" "${series[@]}"
+        recorder="$root/public_record.py"
+        if [[ $STUDY == remote060 || $STUDY == remote-repeat ]]; then
+            recorder="$root/round2/final/v060/record060.py"
+        fi
+        "$py" -B "$recorder" "$work" "$PWD/scratch/locked" "${series[@]}"
         ;;
     *) exit 2 ;;
 esac

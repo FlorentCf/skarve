@@ -1,0 +1,28 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "3691d04d5036c3cb798331689a064e60550add795fd2bfd52984039f6b70c7b7",
+    "previous.so": "82106c4db3d661e5976d4e97fc181a730e388a65da7cb6604d1a4509baff2618",
+    "skarve": "92e4519d2a1409535b7dcdbb2c5d3325c50daf13b503e4fb83ed3165ed35384a"
+  },
+  "candidate": "6f9049602db87bdf02b486204a801ac706319d21",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+  "driver": "522a3da6f38b4f7007fa0dfef87798eee9bc3ac8",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "probes": "fd426d6f5f31e772531b9de4d0c9efdef79b88e2a35536940ba00aac91dc2dc1",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52649794372,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "final-admin"
+}

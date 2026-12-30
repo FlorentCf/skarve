@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const db = JSON.parse($("data").textContent);
 const last = db.final;
 const short = sha => sha.slice(0, 7);
-const latest = short(last.sha);
+const latest = short(db.release.sha);
 const parentId = short(last.parent);
 const root = "https://github.com/FlorentCf/skarve";
 const archive = `${root}/blob/${db.source}/benchmarks/competitive/`;
@@ -17,15 +17,17 @@ const files = [
     "Padding changed results and saved plans lost feature IDs."],
   ["Round 2", "round2/README.md", "round2/METHODS.md", "round2/LOSSES.md",
     "A polygon step could change the result and Node could merge distinct IDs."],
-  ["Latest", "round2/final/README.md", "round2/final/METHODS.md", null,
-    "Polygon and ID fixes passed. Only Rwanda admin on 1 CPU was retimed."]
+  ["Round 2 fixes", "round2/final/README.md", "round2/final/METHODS.md", null,
+    "Polygon and ID fixes passed. Only Rwanda admin on 1 CPU was retimed."],
+  ["v0.6.0 RC", "round2/final/v060/README.md", "round2/final/v060/METHODS.md", null,
+    "Release check against c49fa75 · Rwanda admin, 72 layout settings and remote reads."]
 ];
-const versions = [...db.versions, {sha:last.sha}].map((item, index) => {
+const versions = [...db.versions, last, db.release].map((item, index) => {
   const [name, report, methods, losses, note] = files[index];
   return {...item, id:short(item.sha), name, report, methods, losses, note,
-    status:item.sha === last.sha ? last.status : "HOLD"};
+    status:item.status || "HOLD"};
 });
-const allStudies = versions.slice(0, -1);
+const allStudies = versions.filter(v => v.rows);
 const builds = new Map(versions.map(v => [v.id, v]));
 const tabs = {overview:"Overview", results:"Results", evolution:"Evolution", checks:"Verification"};
 const byName = {
@@ -78,7 +80,10 @@ function icon(name, size=17) {
 function external(url, label) {
   return `<a class="out" target="_blank" rel="noopener noreferrer" href="${escape(url)}">${label}${icon("out",14)}</a>`;
 }
-const source = (path, label) => external(archive + path, label);
+const releaseBase = "round2/final/v060/";
+const source = (path, label) => external((path.startsWith(releaseBase)
+  ? root + "/blob/codex/competitive-evaluation/benchmarks/competitive/" : archive) + path, label);
+const folderFor = v => v.id === latest ? releaseBase : "round2/final/";
 const runLink = number => external(`${root}/actions/runs/${number}`, "Public run " + number);
 function choice(value, label, active) {
   return `<option value="${escape(value)}"${String(value) === String(active) ? " selected" : ""}>${escape(label)}</option>`;
@@ -139,7 +144,7 @@ function title(text, side="") {
   return `<div class="pageTitle"><h1>${text}</h1>${side}</div>`;
 }
 function statusLine(v) {
-  return `<div class="release">${badge(v)}<span>${hash(v.id)} ${v.note}</span>
+  return `<div class="release">${badge(v)}<span>${hash(v.id)} ${v.id===latest ? releaseNote(v) : v.note}</span>
     ${link("View checks" + icon("arrow"),route("checks",{},v.id))}</div>`;
 }
 function options(v) {
@@ -223,7 +228,7 @@ function exceptions(v) {
     );
   }
   return `<section class="exceptions">
-    <h3>${newest ? "Where Skarve still loses" : "Where rivals won"}</h3>
+    <h3>${newest ? "Slower timings on 23155a0" : "Where rivals won"}</h3>
     <p>${newest ? "Three examples outside the 302. The first two show typical slowdowns. The third compares Skarve modes." :
       "These losses count in this build’s external matchups. Uncertain results stay separate."}</p>
     <div class="exceptionRows">${rows.join("")}</div>
@@ -245,8 +250,9 @@ function evolutionChart(active) {
         <span class="tally"><strong>${won} W</strong><span>${n} ?</span><b class="${lost?"":"none"}">${lost} L</b></span>
         ${icon("next",15)}`, route("overview",{},v.id), "trendRow" + (active.id === v.id ? " current" : ""));
     }).join("")}
-    ${link(`${hash(latest)}<span>Admin spot check only</span>${icon("next",15)}`,
-      route("checks",{},latest),"trendRow finalRow" + (active.id===latest?" current":""))}</div>
+    ${versions.filter(v=>!v.rows).map(v=>link(
+      `${hash(v.id)}<span>${v.id===latest?"Admin, layouts and HTTP":"Admin spot check only"}</span>${icon("next",15)}`,
+      route("results",{},v.id),"trendRow finalRow" + (active.id===v.id?" current":""))).join("")}</div>
   </section>`;
 }
 function example(v) {
@@ -281,14 +287,15 @@ function example(v) {
   </section>`;
 }
 function overview() {
-  const newest = selected.id === latest;
+  const newest = !selected.rows;
   const v = newest ? builds.get(parentId) : selected;
   return `${title("Benchmark overview",link(icon("info") + "How to read this",route("checks",{section:"guide"}),"action help"))}
     ${statusLine(selected)}
+    ${selected.id===latest ? releaseStrip(selected) : ""}
     <div class="panel report">
       <div class="panelTitle band">
         <h2>${newest ? "Latest full benchmark" : "Full benchmark"} ${hash(v.id)}</h2>
-        <span>${newest ? "Previous build · " : ""}9 primary workloads · 1 &amp; 4 CPUs</span>
+        <span>${newest ? "External comparisons · " : ""}9 primary workloads · 1 &amp; 4 CPUs</span>
       </div>
       <div class="split">${breakdown(v)}${exceptions(v)}</div>
     </div>
@@ -310,7 +317,7 @@ function tag(r) {
 function footer(v) {
   return `<span>Independent evaluation · ${hash(v.id)}</span><div>
     ${source(v.report,"Report")} ${source(v.methods,"Methods")}
-    ${v.losses ? source(v.losses,"Loss report") : source("round2/final/pairs.csv","Timing pairs")}
+    ${v.losses ? source(v.losses,"Loss report") : source(folderFor(v)+"pairs.csv","Timing pairs")}
     ${external(root + "/commit/" + v.sha, "Engine commit")}</div>`;
 }
 function render() {
@@ -325,7 +332,10 @@ function render() {
   $("content").innerHTML = ({overview,results,evolution,checks})[tab]();
   $("foot").innerHTML = footer(selected);
   if (tab==="results" && selected.rows) setupResults();
-  if (tab==="results" && !selected.rows) $("spotExport").onclick=exportSpot;
+  if (tab==="results" && !selected.rows) {
+    if ($("spotExport")) $("spotExport").onclick=exportSpot;
+    if (selected.id===latest) setupRelease();
+  }
   if (tab==="evolution") setupHistory();
   $("content").focus({preventScroll:true});
   if (tab==="checks" && params.get("section")==="guide") {
@@ -336,7 +346,7 @@ function render() {
 $("version").addEventListener("change", e => {
   const id = e.target.value;
   const keep = {};
-  if (tab === "results" && selected.rows && id !== latest) {
+  if (tab === "results" && selected.rows && builds.get(id).rows) {
     // Preserve a comparable slice. A scope missing in the new study falls back to its reviewed tests.
     const group = params.get("group") || "external";
     if (available(builds.get(id)).includes(group)) {

@@ -1,0 +1,998 @@
+{
+  "admin": {
+    "answer_counts": {
+      "7ceb6a2ebd570aec45d5dd3a77cf50d69a8fa2f8fb2be3e93a601c37536e38b8": 248,
+      "d525aad71c848dbb87202982a69ae7c92d4c13b20d19bd6c4a2341d328f7a870": 124
+    },
+    "conversions": {
+      "actual": {
+        "band_group": 4,
+        "chunk_edge": 256,
+        "codec": "deflate",
+        "payload_layout": "band",
+        "predictor": "byte_delta_v1",
+        "summaries_available": true
+      },
+      "bytes": 117938,
+      "fields": {
+        "bands": 1,
+        "byte_length": 117938,
+        "encoded_payload_bytes": 93314,
+        "leaf_chunks": 1,
+        "logical_digest": "e8aa15013806bf2c6cb4e9d5a6a773b444a034a8c83589d1d0658df109b47c22",
+        "physical_payloads": 1
+      },
+      "ms": {
+        "6f9049602db87bdf02b486204a801ac706319d21": 6.940137999999999,
+        "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 6.851863
+      },
+      "samples": {
+        "6f9049602db87bdf02b486204a801ac706319d21": [
+          6.2096729999999996,
+          6.940137999999999,
+          7.084497
+        ],
+        "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": [
+          7.123514999999999,
+          6.851863,
+          6.770733
+        ]
+      },
+      "sha256": {
+        "6f9049602db87bdf02b486204a801ac706319d21": [
+          "eda36dd9b93081f123bcb46532a881813645df9f5080ab6e8b85f0595cbb111d",
+          "7c1db65ef161b1d1db554d64f50ab297b1bb171072e8c7c6d584edf8f9663794",
+          "39f43a7d6e44a43a08e6a0663eb4355deb1c752b600e8a5f42e53f34a0076d77"
+        ],
+        "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": [
+          "32d4fc28d3dbba3acdc0b35151bdf5b146a9b8ec9a389809dcfbefa99c4d9f4f",
+          "e191038ab0d55dd4a20f3ab15e13292dcf95cbeaa727996ee6ad6bbfa832e094",
+          "155337ee9ee163d4e36da6cb1eb6417da49dbc34d40261189fda6b9eeaf5424f"
+        ]
+      }
+    },
+    "fields": 309504,
+    "matches_archive": {
+      "auto": true,
+      "direct": true,
+      "plan": true
+    },
+    "max_scaled": 4.1087835464257405e-15,
+    "physical_reads": 0,
+    "plan": {
+      "6f9049602db87bdf02b486204a801ac706319d21": {
+        "build_ms": 18.301355,
+        "bytes": 651703,
+        "cleanup_ms": 0.04479899999999759,
+        "through_ms": [
+          19.697465,
+          20.949404,
+          22.1838,
+          23.407166
+        ]
+      },
+      "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": {
+        "build_ms": 18.185479,
+        "bytes": 651703,
+        "cleanup_ms": 0.044401999999998054,
+        "through_ms": [
+          19.593801,
+          20.867725,
+          22.083103,
+          23.293059
+        ]
+      }
+    },
+    "plan_components": {
+      "construction": {
+        "candidate_ms": 18.301355,
+        "change_percent": 0.5200889301508305,
+        "delta_ms": 0.09504399999999791,
+        "previous_ms": 18.185479
+      },
+      "last_three": {
+        "candidate_ms": 3.7512919999999994,
+        "change_percent": 0.6299476666351556,
+        "delta_ms": 0.023292000000001423,
+        "previous_ms": 3.724816999999998
+      },
+      "native": {
+        "candidate_ms": 14.115433,
+        "change_percent": -0.27554910776740327,
+        "delta_ms": -0.03876199999999841,
+        "previous_ms": 14.137986999999999
+      },
+      "rest": {
+        "candidate_ms": 5.139089999999996,
+        "change_percent": 0.471331441849121,
+        "delta_ms": 0.02459299999999942,
+        "previous_ms": 5.115751999999997
+      }
+    },
+    "ranks": [
+      21,
+      41
+    ],
+    "results": {
+      "auto": {
+        "candidate_ms": 19.581018,
+        "change_lower": 1.4746619886339472,
+        "change_percent": 1.8175074049014126,
+        "change_upper": 2.5824099659089166,
+        "excludes_over_5": true,
+        "faster_pairs": 4,
+        "identical": 62,
+        "lower": 0.9748259963207423,
+        "order_medians": {
+          "6f9049602db87bdf02b486204a801ac706319d21": 0.9777219510732046,
+          "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 0.9850060443473658
+        },
+        "over_5": false,
+        "paired_cpu_percent": 1.9495766803330428,
+        "paired_delta_ms": 0.34965700000000055,
+        "previous_ms": 19.223454,
+        "ratio": 0.9821493626074181,
+        "upper": 0.9854676826733444,
+        "verdict": "equivalent"
+      },
+      "direct": {
+        "candidate_ms": 19.107542,
+        "change_lower": -0.21479145350813983,
+        "change_percent": 0.22469099615730262,
+        "change_upper": 0.47616544415040946,
+        "excludes_over_5": true,
+        "faster_pairs": 24,
+        "identical": 62,
+        "lower": 0.9952609114604888,
+        "order_medians": {
+          "6f9049602db87bdf02b486204a801ac706319d21": 0.9985501818771434,
+          "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 0.9965838000734271
+        },
+        "over_5": false,
+        "paired_cpu_percent": 0.20760070588996538,
+        "paired_delta_ms": 0.04255399999999909,
+        "previous_ms": 19.083947,
+        "ratio": 0.9977581273244742,
+        "upper": 1.0021525380027447,
+        "verdict": "equivalent"
+      },
+      "plan": {
+        "candidate_ms": 23.452547,
+        "change_lower": -0.06709011176209327,
+        "change_percent": 0.5991647830141101,
+        "change_upper": 0.8936605079371371,
+        "excludes_over_5": true,
+        "faster_pairs": 21,
+        "identical": 62,
+        "lower": 0.9911425504492739,
+        "order_medians": {
+          "6f9049602db87bdf02b486204a801ac706319d21": 0.9964793014684021,
+          "c49fa75d281e2b8d934fb5c1d5bd436eee02842f": 0.9935245946454856
+        },
+        "over_5": false,
+        "paired_cpu_percent": 0.5310668235269933,
+        "paired_delta_ms": 0.14036899999999974,
+        "previous_ms": 23.339475,
+        "ratio": 0.9940440381954814,
+        "upper": 1.0006713515281114,
+        "verdict": "equivalent"
+      }
+    },
+    "slots": 372,
+    "source": 52649794372
+  },
+  "admin_slower_over_5": [],
+  "audit": {
+    "findings": 0,
+    "locations": 1092,
+    "native": [],
+    "passed": true,
+    "report": "19cefc8e50c2235eef005d85b1c7bcf80e12d73c6e9aad1d1a5c7873c60d0a38",
+    "script": "a69b756fb791381485f71e59db09cacdb32e6b8bdc38917197972afff8476d95",
+    "unique": 884
+  },
+  "baseline": "c49fa75d281e2b8d934fb5c1d5bd436eee02842f",
+  "blocks": 132480,
+  "candidate": "6f9049602db87bdf02b486204a801ac706319d21",
+  "controls": {
+    "area": 48,
+    "check_release": 576,
+    "contacts": 26100,
+    "east": 1800,
+    "identity": 48,
+    "int32": 20,
+    "int8": 20,
+    "layers": 1352,
+    "multi": 3240,
+    "north": 2100,
+    "projection": 24,
+    "rectangles": 7800,
+    "south": 1800,
+    "stacks": 1792,
+    "ties": 14112,
+    "uint16": 20,
+    "uint32": 20,
+    "west": 2100
+  },
+  "exploratory_256": {
+    "excludes_5": 65,
+    "individual": {
+      "equivalent": 62,
+      "inconclusive": 4,
+      "win": 6
+    },
+    "median_change": -0.7258041389719303,
+    "n": 72,
+    "over_5": 0,
+    "simultaneous": {
+      "equivalent": 51,
+      "inconclusive": 16,
+      "win": 5
+    }
+  },
+  "extra": {
+    "controls": {
+      "check_keys": 1,
+      "check_step": 1
+    },
+    "geometry": {
+      "checked": 15840,
+      "geometries": 720,
+      "issues": []
+    },
+    "mixed_sha256": "006830b6e955a32e297c762b21bbb3717c06af5a545a4e6ced2e8d9bb295c46f",
+    "nodes": [
+      {
+        "bigints": 11,
+        "exports": 23,
+        "files": 1,
+        "ids": 16,
+        "issues": [],
+        "js_tables": 14,
+        "python_reads": 6,
+        "refusals": 7,
+        "version": "v22.23.5"
+      },
+      {
+        "bigints": 11,
+        "exports": 23,
+        "files": 1,
+        "ids": 16,
+        "issues": [],
+        "js_tables": 14,
+        "python_reads": 6,
+        "refusals": 7,
+        "version": "v24.22.3"
+      }
+    ],
+    "source": 52647841394
+  },
+  "fresh": {
+    "issues": [
+      "Repeat loss belgium/brussels_20_stores/last/4/default/rc-skv",
+      "Repeat loss belgium/brussels_20_stores/first/4/default/rc-skv",
+      "Repeat loss belgium/brussels_20_stores/spread/4/default/rc-skv",
+      "Repeat loss belgium/brussels_20_stores/last/1/default/rc-skv"
+    ],
+    "launches": 525,
+    "over_5": 15,
+    "pairs": 4725,
+    "ranks": [
+      6,
+      4
+    ],
+    "result": {
+      "equivalent": 3,
+      "inconclusive": 8,
+      "loss": 14
+    },
+    "signals": 25
+  },
+  "http_overlap": 9,
+  "identity": {
+    "budget": {
+      "cap_node": 14,
+      "cap_python": 40
+    },
+    "ceiling": [
+      3132
+    ],
+    "damage": [
+      "attribute",
+      "checksum",
+      "last",
+      "session",
+      "version"
+    ],
+    "keys": [
+      "9007199254740992",
+      "9007199254740993",
+      "9223372036854775809",
+      "9223372036854775810",
+      "-9223372036854775808",
+      "18446744073709551615"
+    ],
+    "unique": 6
+  },
+  "initial_remote": {
+    "cold": [
+      {
+        "kind": "geotiff",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 65.581,
+        "open_requests": 2,
+        "payload_gets": 1,
+        "query_ms": 26.529,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 92.045,
+        "verification": 1
+      },
+      {
+        "kind": "geotiff",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.37,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 26.372,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 26.775,
+        "verification": 1
+      },
+      {
+        "kind": "geotiff",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.353,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 13.913,
+        "query_requests": 1,
+        "repeat_requests": 0,
+        "signed": false,
+        "total_ms": 14.281,
+        "verification": 0
+      },
+      {
+        "kind": "geotiff",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.409,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 14.165,
+        "query_requests": 1,
+        "repeat_requests": 0,
+        "signed": true,
+        "total_ms": 14.564,
+        "verification": 0
+      },
+      {
+        "kind": "geotiff",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 106.872,
+        "open_requests": 2,
+        "payload_gets": 1,
+        "query_ms": 66.889,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 173.712,
+        "verification": 1
+      },
+      {
+        "kind": "geotiff",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.418,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 67.398,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 67.829,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.655,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 28.292,
+        "query_requests": 5,
+        "repeat_requests": 0,
+        "signed": false,
+        "total_ms": 28.954,
+        "verification": 0
+      },
+      {
+        "kind": "skv",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.615,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 40.549,
+        "query_requests": 6,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 41.154,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 53.341,
+        "open_requests": 1,
+        "payload_gets": 6,
+        "query_ms": 94.371,
+        "query_requests": 7,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 147.583,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.671,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 81.157,
+        "query_requests": 6,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 81.828,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 53.794,
+        "open_requests": 1,
+        "payload_gets": 6,
+        "query_ms": 135.032,
+        "query_requests": 7,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 188.789,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.683,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 28.367,
+        "query_requests": 5,
+        "repeat_requests": 0,
+        "signed": true,
+        "total_ms": 29.037,
+        "verification": 0
+      }
+    ],
+    "errors": [],
+    "formats": {
+      "geotiff": {
+        "bootstrap_bytes": 1024,
+        "cache_charge": 1152,
+        "explicit": 4,
+        "file_bytes": 4717709,
+        "header_bytes": 865,
+        "metadata_bytes": 1024,
+        "mutation_412": 10,
+        "mutation_cases": 14,
+        "node": "v22.23.5",
+        "ranges": 1,
+        "rejected_cases": 33
+      },
+      "skv": {
+        "bootstrap_bytes": 16384,
+        "cache_charge": 74192,
+        "explicit": 4,
+        "file_bytes": 12023116,
+        "header_bytes": 21700,
+        "metadata_bytes": 74064,
+        "mutation_412": 10,
+        "mutation_cases": 14,
+        "node": "v22.23.5",
+        "ranges": 1,
+        "rejected_cases": 32
+      }
+    },
+    "latency_ms": 12,
+    "source": 52649642112,
+    "wire_comparison": false
+  },
+  "issues": [
+    "Repeat loss belgium/brussels_20_stores/last/4/default/rc-skv",
+    "Repeat loss belgium/brussels_20_stores/first/4/default/rc-skv",
+    "Repeat loss belgium/brussels_20_stores/spread/4/default/rc-skv",
+    "Repeat loss belgium/brussels_20_stores/last/1/default/rc-skv",
+    "Initial single-process losses against the matching explicit layout"
+  ],
+  "layouts": {
+    "all_fixed": {
+      "excludes_5": 301,
+      "individual": {
+        "equivalent": 167,
+        "inconclusive": 24,
+        "loss": 20,
+        "win": 149
+      },
+      "median_change": -1.1160321598381218,
+      "n": 360,
+      "over_5": 24,
+      "simultaneous": {
+        "equivalent": 122,
+        "inconclusive": 76,
+        "loss": 18,
+        "win": 144
+      }
+    },
+    "byte": {
+      "excludes_5": 8,
+      "individual": {
+        "equivalent": 6,
+        "inconclusive": 2
+      },
+      "median_change": -1.7193418437805708,
+      "n": 8,
+      "over_5": 0,
+      "simultaneous": {
+        "equivalent": 4,
+        "inconclusive": 4
+      }
+    },
+    "chosen": {
+      "band256": 8,
+      "delta128": 56,
+      "delta256": 8
+    },
+    "conversions": 252,
+    "delta128": {
+      "excludes_5": 42,
+      "individual": {
+        "equivalent": 51,
+        "inconclusive": 2,
+        "loss": 3
+      },
+      "median_change": 0.2053693210604472,
+      "n": 56,
+      "over_5": 3,
+      "simultaneous": {
+        "equivalent": 40,
+        "inconclusive": 13,
+        "loss": 3
+      }
+    },
+    "direct": {
+      "excludes_5": 68,
+      "individual": {
+        "equivalent": 59,
+        "inconclusive": 7,
+        "loss": 1,
+        "win": 5
+      },
+      "median_change": -0.37609183602363594,
+      "n": 72,
+      "over_5": 1,
+      "simultaneous": {
+        "equivalent": 50,
+        "inconclusive": 17,
+        "loss": 1,
+        "win": 4
+      }
+    },
+    "fields": 16319392,
+    "matched": {
+      "excludes_5": 54,
+      "individual": {
+        "equivalent": 65,
+        "inconclusive": 4,
+        "loss": 3
+      },
+      "median_change": 0.1300355133815659,
+      "n": 72,
+      "over_5": 3,
+      "simultaneous": {
+        "equivalent": 48,
+        "inconclusive": 21,
+        "loss": 3
+      }
+    },
+    "old_auto": {
+      "excludes_5": 65,
+      "individual": {
+        "equivalent": 15,
+        "inconclusive": 4,
+        "loss": 4,
+        "win": 49
+      },
+      "median_change": -23.090790808688755,
+      "n": 72,
+      "over_5": 6,
+      "simultaneous": {
+        "equivalent": 10,
+        "inconclusive": 11,
+        "loss": 4,
+        "win": 47
+      }
+    },
+    "queries": 35712,
+    "ranks": [
+      23,
+      16
+    ],
+    "signal_count": 25,
+    "worst": 1.5472722430466715e-15
+  },
+  "library": "3691d04d5036c3cb798331689a064e60550add795fd2bfd52984039f6b70c7b7",
+  "release": {
+    "delta": [
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "CITATION.cff",
+      "Cargo.lock",
+      "Cargo.toml",
+      "README.md",
+      "bindings/node/README.md",
+      "bindings/node/header_cache.test.mjs",
+      "bindings/node/index.d.ts",
+      "bindings/node/index.mjs",
+      "bindings/node/package-lock.json",
+      "bindings/node/package.json",
+      "bindings/node/zonal.mjs",
+      "bindings/python/pyproject.toml",
+      "bindings/python/skarve/__init__.py",
+      "bindings/python/skarve/engine.py",
+      "bindings/python/skarve/rasters.py",
+      "docs/INSTALL.md",
+      "docs/REGISTRY_PACKAGES.md",
+      "docs/rust.md",
+      "docs/skv.md",
+      "docs/sources-and-caching.md",
+      "examples/rust-consumer/Cargo.lock",
+      "examples/rust-consumer/Cargo.toml",
+      "src/api.rs",
+      "src/cli.rs",
+      "src/geotiff_native.rs",
+      "src/header_cache.rs",
+      "src/io.rs",
+      "src/lib.rs",
+      "src/session.rs",
+      "src/skv.rs",
+      "src/source.rs",
+      "src/source_adapter.rs",
+      "src/zonal/opening.rs",
+      "tests/portable.txt",
+      "tests/remote_cold_start.rs",
+      "tests/test_header_cache.py"
+    ],
+    "distribution": {
+      "archive_bytes_read": false,
+      "checked_platforms": 7,
+      "records": 22
+    },
+    "handoff": "2026-12-30T00:36:31Z",
+    "passed": [
+      4,
+      13
+    ],
+    "sources": 658,
+    "unassigned": [
+      {
+        "attempt": 1,
+        "job": 162886924140,
+        "name": "macos",
+        "run": 52636341168
+      },
+      {
+        "attempt": 1,
+        "job": 162886933214,
+        "name": "macos-arm64",
+        "run": 52636344486
+      },
+      {
+        "attempt": 2,
+        "job": 162907579949,
+        "name": "npm install on macos-arm64",
+        "run": 52636344486
+      }
+    ]
+  },
+  "remote": {
+    "cold": [
+      {
+        "kind": "geotiff",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 66.047,
+        "open_requests": 2,
+        "payload_gets": 1,
+        "query_ms": 26.58,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 92.42,
+        "verification": 1
+      },
+      {
+        "kind": "geotiff",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.374,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 26.442,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 26.823,
+        "verification": 1
+      },
+      {
+        "kind": "geotiff",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.381,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 14.037,
+        "query_requests": 1,
+        "repeat_requests": 0,
+        "signed": false,
+        "total_ms": 14.441,
+        "verification": 0
+      },
+      {
+        "kind": "geotiff",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.408,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 13.902,
+        "query_requests": 1,
+        "repeat_requests": 0,
+        "signed": true,
+        "total_ms": 14.32,
+        "verification": 0
+      },
+      {
+        "kind": "geotiff",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 106.572,
+        "open_requests": 2,
+        "payload_gets": 1,
+        "query_ms": 66.906,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 173.592,
+        "verification": 1
+      },
+      {
+        "kind": "geotiff",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.411,
+        "open_requests": 0,
+        "payload_gets": 1,
+        "query_ms": 67.422,
+        "query_requests": 2,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 67.833,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.601,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 27.98,
+        "query_requests": 5,
+        "repeat_requests": 0,
+        "signed": false,
+        "total_ms": 28.581,
+        "verification": 0
+      },
+      {
+        "kind": "skv",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.577,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 40.355,
+        "query_requests": 6,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 40.981,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 53.531,
+        "open_requests": 1,
+        "payload_gets": 6,
+        "query_ms": 94.191,
+        "query_requests": 7,
+        "repeat_requests": 2,
+        "signed": false,
+        "total_ms": 147.846,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "cache",
+        "n": 5,
+        "open_ms": 0.647,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 81.136,
+        "query_requests": 6,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 81.783,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "plain",
+        "n": 5,
+        "open_ms": 53.895,
+        "open_requests": 1,
+        "payload_gets": 6,
+        "query_ms": 134.844,
+        "query_requests": 7,
+        "repeat_requests": 2,
+        "signed": true,
+        "total_ms": 188.777,
+        "verification": 1
+      },
+      {
+        "kind": "skv",
+        "mode": "immutable",
+        "n": 5,
+        "open_ms": 0.658,
+        "open_requests": 0,
+        "payload_gets": 5,
+        "query_ms": 28.176,
+        "query_requests": 5,
+        "repeat_requests": 0,
+        "signed": true,
+        "total_ms": 28.827,
+        "verification": 0
+      }
+    ],
+    "errors": [],
+    "formats": {
+      "geotiff": {
+        "bootstrap_bytes": 1024,
+        "cache_charge": 1152,
+        "explicit": 4,
+        "file_bytes": 4717709,
+        "header_bytes": 865,
+        "metadata_bytes": 1024,
+        "mutation_412": 10,
+        "mutation_cases": 14,
+        "node": "v22.23.5",
+        "ranges": 1,
+        "rejected_cases": 33
+      },
+      "skv": {
+        "bootstrap_bytes": 16384,
+        "cache_charge": 74192,
+        "explicit": 4,
+        "file_bytes": 12023116,
+        "header_bytes": 21705,
+        "metadata_bytes": 74064,
+        "mutation_412": 10,
+        "mutation_cases": 14,
+        "node": "v22.23.5",
+        "ranges": 1,
+        "rejected_cases": 32
+      }
+    },
+    "latency_ms": 12,
+    "source": 52650792691,
+    "wire_comparison": true
+  },
+  "steps": {
+    "checked": 9504,
+    "delta": {
+      "other_changes": 0,
+      "previous_errors": 528,
+      "repaired": 528,
+      "unchanged_correct": 8976
+    },
+    "exact_clips": 432,
+    "exit": 0,
+    "issues": [],
+    "source": 52647792958,
+    "stdout": [
+      "Step checks passed"
+    ],
+    "wrong": 0
+  },
+  "study_count": 24,
+  "surface": {
+    "builds": 91,
+    "cli_invalid": 5,
+    "cli_valid": 5,
+    "cross_reads": 91,
+    "errors": [],
+    "input_samples": 4053027,
+    "json_invalid": 12,
+    "rasters": 13,
+    "runtime": {
+      "cli": {
+        "node": {
+          "exit": 0,
+          "output": "skarve 0.6.0 (JSON protocol v1; native-grid planar)"
+        },
+        "python": {
+          "exit": 0,
+          "output": "skarve 0.6.0 (JSON protocol v1; native-grid planar)"
+        },
+        "rust": {
+          "exit": 0,
+          "output": "skarve 0.6.0 (JSON protocol v1; native-grid planar)"
+        }
+      },
+      "node": "v22.23.5",
+      "python": "0.6.0"
+    },
+    "selected": [
+      256,
+      256,
+      128,
+      128,
+      256,
+      256,
+      256,
+      256,
+      256,
+      256,
+      128,
+      128,
+      128
+    ],
+    "source": 52649040402,
+    "versions": {
+      "cargo_lock": "0.6.0",
+      "changelog": "0.6.0",
+      "citation": "0.6.0",
+      "consumer": "=0.6.0",
+      "consumer_lock": "0.6.0",
+      "crate": "0.6.0",
+      "npm": "0.6.0",
+      "npm_lock": "0.6.0",
+      "npm_root": "0.6.0",
+      "pyproject": "0.6.0",
+      "python": "0.6.0"
+    }
+  },
+  "verdict": "HOLD"
+}

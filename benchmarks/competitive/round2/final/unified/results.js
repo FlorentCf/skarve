@@ -54,11 +54,11 @@ function sortedOptions(rows,key,name) {
   return values.map(v=>[v,name(v)]);
 }
 function results() {
-  if (selected.id===latest) return spotCheck();
+  if (!selected.rows) return selected.id===latest ? releaseResult() : spotCheck();
   return `${title(`Comparison results ${hash(selected.id)}`,
     `<button class="btn primary" id="export">${icon("download")}Export CSV</button>`)}
     <div class="resultIntro">${selected.id===parentId ?
-      `Latest full study. ${link(hash(latest) + " has a separate spot check" + icon("arrow"),route("results",{},latest))}` :
+      `Latest full study. ${link(hash(latest) + " has a separate release check" + icon("arrow"),route("results",{},latest))}` :
       `Historical study. ${link("View the latest full study" + icon("arrow"),route("results",{},parentId))}`}
     </div>
     <section class="panel controls" aria-label="Filter results">

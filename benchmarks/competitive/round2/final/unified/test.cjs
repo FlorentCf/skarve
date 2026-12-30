@@ -38,8 +38,10 @@ async function test(page) {
   };
 
   assert.deepEqual(errors, []);
-  assert.equal(await page.inputValue("#version"), "c49fa75");
-  assert.match(await text(".release"), /GO.*c49fa75/s);
+  assert.equal(await page.inputValue("#version"), "6f90496");
+  assert.equal(await page.locator("#version option").count(), 6);
+  assert.match(await text(".release"), /(GO|HOLD).*6f90496/s);
+  assert.match(await text(".releaseStrip"), /3 \/ 3.*72.*0 requests/s);
   assert.match(await text(".report h2"), /23155a0/);
   assert.match(await text(".breakdown h3"), /302 of 302/);
   assert.equal(await page.locator(".breakdown .endRow a").count(), 1);
@@ -49,6 +51,47 @@ async function test(page) {
     ["89 / 124", "7 / 98", "1 / 18"]);
 
   await nav("results");
+  assert.match(await text("#content h1"), /Speed check.*6f90496/);
+  assert.match(await text(".timings"), /\+0.22%.*\+1.82%.*\+0.60%/s);
+  await download("#spotExport","6f90496-admin",3);
+  await click('.releaseTabs a[href*="view=layout"]');
+  await el("#layoutBody").waitFor();
+  assert.equal(await page.locator(".costGrid tbody tr").count(),72);
+  await select("#f-ref","matched");
+  await download("#layoutExport","6f90496-layouts",72);
+  await select("#f-ref","all");
+  assert.equal(await page.locator(".costGrid tbody tr").count(),432);
+  await select("#f-slow","yes");
+  const signals=await page.locator(".costGrid tbody tr").count();
+  assert.equal(signals,25);
+  assert.equal(signals,await page.locator(".costGrid tbody td:nth-child(4).downside").count());
+  await download("#layoutExport","6f90496-layouts",signals);
+  await select("#f-slow","loss");
+  const confirmed=await page.locator(".costGrid tbody tr").count();
+  assert.ok(confirmed>0 && confirmed<signals);
+  assert.equal(confirmed,await page.locator(".costGrid tbody td:nth-child(6).downside").count());
+  await select("#f-slow","uncertain");
+  assert.ok(await page.locator(".costGrid tbody tr").count()>0);
+  await select("#f-slow","yes");
+  await select("#f-raster","noise");
+  await select("#f-cores","1");
+  await select("#f-bands","spread");
+  await select("#f-ref","rc-direct");
+  assert.equal(await page.locator(".costGrid tbody tr").count(),1);
+  assert.match(await text(".costGrid tbody tr"), /6\.89%/);
+  await click(".costGrid summary");
+  assert.equal(await page.locator("details[open] a").count(),2);
+  await click('.releaseTabs a[href*="view=http"]');
+  await el("#httpBody").waitFor();
+  assert.equal(await page.locator(".costGrid tbody tr").count(),6);
+  await select("#f-url","plain");
+  await select("#f-trial","first");
+  const traffic=await download("#httpExport","6f90496-http",6);
+  assert.ok(traffic.slice(1).every(row=>row.includes('"52649642112"')));
+  await nav("checks");
+  assert.match(await text(".verify"), /91 two-way reads.*65 header/s);
+  await nav("results");
+  await version("c49fa75");
   assert.match(await text("#content h1"), /Speed check.*c49fa75/);
   assert.equal(await page.locator(".timing:not(.head)").count(),3);
   assert.match(await text(".timings"), /\+1.70%.*\+1.31%.*\+2.51%/s);
@@ -166,11 +209,20 @@ async function test(page) {
     const overflow = await page.evaluate(() => {
       const bad = [];
       for (const view of ["overview","overview?v=63efb72","overview?v=d4207ab","checks","results",
+        "results?v=6f90496&view=layout","results?v=6f90496&view=http","results?v=c49fa75",
         "results?v=23155a0&group=signals","results?v=23155a0&group=paid&outcome=slower",
         "results?v=23155a0&group=internal&outcome=loss","evolution","evolution?v=d4207ab&mode=specialist"]) {
         history.replaceState(null,"","#"+view);
         render();
         if (document.querySelector(".openRow")) document.querySelector(".openRow").click();
+        const grid=document.querySelector(".costGrid");
+        if (grid && innerWidth<=700) {
+          const details=grid.querySelector("details");
+          if (details) details.open=true;
+          if (grid.scrollWidth>grid.clientWidth) bad.push([view,"horizontal scroll inside table"]);
+          const label=getComputedStyle(grid.querySelector("tbody td"),"::before").content;
+          if (label==="none" || !label) bad.push([view,"missing column label"]);
+        }
         const extra = document.documentElement.scrollWidth - innerWidth;
         if (extra>0) bad.push([view,extra]);
       }

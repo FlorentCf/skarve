@@ -102,6 +102,30 @@ class Dashboard(unittest.TestCase):
             self.assertEqual(Counter(map(identity, rows)),
                              Counter(map(identity, build.table(v["folder"], "losses"))))
 
+    def test_release(self):
+        new = self.data["release"]
+        self.assertEqual(new["sha"][:7], "6f90496")
+        self.assertEqual(new["parent"], self.data["final"]["sha"])
+        self.assertEqual((new["jobs"],new["pairs"],new["fields"]),(17,61,309504))
+        self.assertEqual(len(new["layout"]), 432)
+        repeats=[r for r in new["layout"] if "repeat" in r]
+        self.assertEqual(len(repeats),25)
+        self.assertEqual(sum(r["reference"]=="rc-skv" for r in repeats),6)
+        for r in repeats:
+            self.assertTrue(0<r["repeat_ms"] and 0<r["repeat_reference_ms"])
+            self.assertTrue(0<=r["launches_over_5"]<=21)
+            self.assertEqual(r["repeat_result"]=="loss",r["repeat_high"]<20/21)
+        self.assertEqual(sum(r["target"]==r["reference"] for r in new["layout"]), 72)
+        self.assertTrue(all(("repeat" in r)==slower(r) for r in new["layout"]))
+        self.assertEqual({k:r["identical"] for k,r in
+                          new["admin"].items()}, dict(direct=62,auto=62,plan=62))
+        self.assertTrue(all(r["excludes_over_5"] for r in new["admin"].values()))
+        self.assertEqual(new["remote"]["errors"], [])
+        self.assertEqual(new["surface"]["errors"], [])
+        self.assertEqual(new["overlap"],9)
+        self.assertEqual(new["surface"]["cross_reads"],91)
+        self.assertEqual({r["open_requests"] for r in new["remote"]["cold"] if r["mode"]!="plain"},{0})
+
     def test_spot_check_is_separate(self):
         current = self.data["final"]
         self.assertEqual(current["sha"][:7], "c49fa75")

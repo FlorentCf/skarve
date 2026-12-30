@@ -1,0 +1,335 @@
+[
+  {
+    "conclusion": "failure",
+    "event": "workflow_dispatch",
+    "head_branch": "exp/v0.6-final",
+    "head_sha": "6f9049602db87bdf02b486204a801ac706319d21",
+    "id": 52636341168,
+    "jobs": [
+      {
+        "id": 162886924140,
+        "name": "macos",
+        "not_assigned": true,
+        "status": "cancelled",
+        "steps": 0
+      },
+      {
+        "id": 162886924559,
+        "name": "linux (native)",
+        "status": "success",
+        "steps": 20
+      },
+      {
+        "id": 162886924565,
+        "name": "windows",
+        "status": "success",
+        "steps": 13
+      },
+      {
+        "id": 162886924700,
+        "name": "linux (exactextract)",
+        "status": "success",
+        "steps": 20
+      },
+      {
+        "id": 162886926592,
+        "name": "dependency-review",
+        "status": "skipped",
+        "steps": 0
+      }
+    ],
+    "path": ".github/workflows/ci.yml",
+    "run_attempt": 1,
+    "updated_at": "2026-12-30T00:01:57Z"
+  },
+  {
+    "conclusion": "success",
+    "event": "workflow_dispatch",
+    "head_branch": "exp/v0.6-final",
+    "head_sha": "6f9049602db87bdf02b486204a801ac706319d21",
+    "id": 52636341168,
+    "jobs": [
+      {
+        "id": 162905861200,
+        "name": "macos",
+        "status": "success",
+        "steps": 12
+      },
+      {
+        "id": 162905863421,
+        "name": "dependency-review",
+        "status": "skipped",
+        "steps": 0
+      },
+      {
+        "id": 162905864272,
+        "name": "linux (native)",
+        "status": "success",
+        "steps": 20
+      },
+      {
+        "id": 162905932767,
+        "name": "linux (exactextract)",
+        "status": "success",
+        "steps": 20
+      },
+      {
+        "id": 162905935314,
+        "name": "windows",
+        "status": "success",
+        "steps": 13
+      }
+    ],
+    "path": ".github/workflows/ci.yml",
+    "run_attempt": 2,
+    "updated_at": "2026-12-30T00:35:16Z"
+  },
+  {
+    "conclusion": "failure",
+    "event": "workflow_dispatch",
+    "head_branch": "exp/v0.6-final",
+    "head_sha": "6f9049602db87bdf02b486204a801ac706319d21",
+    "id": 52636344486,
+    "jobs": [
+      {
+        "id": 162886932710,
+        "name": "npm package",
+        "status": "success",
+        "steps": 10
+      },
+      {
+        "id": 162886933214,
+        "name": "macos-arm64",
+        "not_assigned": true,
+        "status": "cancelled",
+        "steps": 0
+      },
+      {
+        "id": 162886933237,
+        "name": "linux-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162886933250,
+        "name": "linux-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162886933255,
+        "name": "macos-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162886933286,
+        "name": "windows-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162886933293,
+        "name": "alpine-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162886933386,
+        "name": "alpine-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898025958,
+        "name": "npm install on ${{ matrix.name }}",
+        "status": "skipped",
+        "steps": 0
+      }
+    ],
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 1,
+    "updated_at": "2026-12-29T23:46:27Z"
+  },
+  {
+    "conclusion": "failure",
+    "event": "workflow_dispatch",
+    "head_branch": "exp/v0.6-final",
+    "head_sha": "6f9049602db87bdf02b486204a801ac706319d21",
+    "id": 52636344486,
+    "jobs": [
+      {
+        "id": 162898457480,
+        "name": "macos-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898459094,
+        "name": "windows-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898459793,
+        "name": "alpine-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898517755,
+        "name": "linux-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898532980,
+        "name": "macos-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898534446,
+        "name": "linux-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162898539074,
+        "name": "npm package",
+        "status": "success",
+        "steps": 10
+      },
+      {
+        "id": 162898541979,
+        "name": "alpine-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162907579949,
+        "name": "npm install on macos-arm64",
+        "not_assigned": true,
+        "status": "cancelled",
+        "steps": 0
+      },
+      {
+        "id": 162907580000,
+        "name": "npm install on linux-x86_64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162907580038,
+        "name": "npm install on macos-x86_64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162907580212,
+        "name": "npm install on windows-x86_64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162907580494,
+        "name": "npm install on linux-arm64",
+        "status": "success",
+        "steps": 11
+      }
+    ],
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 2,
+    "updated_at": "2026-12-30T00:20:32Z"
+  },
+  {
+    "conclusion": "success",
+    "event": "workflow_dispatch",
+    "head_branch": "exp/v0.6-final",
+    "head_sha": "6f9049602db87bdf02b486204a801ac706319d21",
+    "id": 52636344486,
+    "jobs": [
+      {
+        "id": 162916587702,
+        "name": "npm install on macos-arm64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162916588331,
+        "name": "npm package",
+        "status": "success",
+        "steps": 10
+      },
+      {
+        "id": 162916588513,
+        "name": "alpine-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162916588823,
+        "name": "linux-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162916589381,
+        "name": "npm install on macos-x86_64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162916589527,
+        "name": "alpine-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162916589541,
+        "name": "macos-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162916589553,
+        "name": "npm install on linux-arm64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162916589572,
+        "name": "windows-x86_64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162916590429,
+        "name": "npm install on linux-x86_64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162916591482,
+        "name": "npm install on windows-x86_64",
+        "status": "success",
+        "steps": 11
+      },
+      {
+        "id": 162916659011,
+        "name": "linux-arm64",
+        "status": "success",
+        "steps": 16
+      },
+      {
+        "id": 162916666928,
+        "name": "macos-x86_64",
+        "status": "success",
+        "steps": 16
+      }
+    ],
+    "path": ".github/workflows/build-wheels.yml",
+    "run_attempt": 3,
+    "updated_at": "2026-12-30T00:23:54Z"
+  }
+]

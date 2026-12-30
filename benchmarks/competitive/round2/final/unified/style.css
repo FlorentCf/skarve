@@ -513,3 +513,76 @@ th,td { text-align:left }
   .facts>div { min-width:0; overflow-wrap:anywhere }
   .field input[type="search"] { font-size:1rem }
 }
+
+/* Release evidence has its own comparison set and timing boundaries. */
+.releaseStrip {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0 0 20px;
+  background:#e9f4f0; border:1px solid #cde2d9; border-radius:14px; overflow:hidden
+}
+.releaseLink { display:flex; gap:15px; align-items:center; justify-content:space-between;
+  padding:16px 24px 18px; color:var(--soft); font-size:.875rem; line-height:1.35 }
+.releaseLink+.releaseLink { border-left:1px solid #cde2d9 }
+.releaseLink:hover,.releaseLink:focus-visible { background:#dbede6; text-decoration:none }
+.releaseLink small { display:block; font-size:.85rem; font-weight:600; color:var(--link) }
+.releaseLink strong { display:block; color:var(--ink); margin:4px 0; font-size:1.5rem; letter-spacing:-.02em }
+.releaseLink>span { align-self:flex-start }
+.releaseLink>.icon { flex:none; color:var(--link) }
+.releaseTabs { margin:0 0 20px; flex-wrap:wrap }
+.layoutFilters { display:grid; gap:14px; align-items:end; margin:21px 0 16px;
+  grid-template-columns:1.45fr 1.2fr .85fr 1fr 1.25fr }
+.httpFilters { grid-template-columns:repeat(2,minmax(0,220px)) }
+.reading summary { color:var(--link); cursor:pointer; font-size:.94rem; font-weight:600 }
+.layoutCount { font-size:.96rem }
+.layoutCount strong { color:var(--ink) }
+.costGrid { margin:16px 0; max-height:610px; overflow:auto; border:1px solid var(--light); border-radius:9px }
+.costGrid table { border-collapse:separate; border-spacing:0; width:100%; min-width:750px; text-align:left }
+.costGrid :is(th,td) { padding:11px 12px; font-size:.89rem; border-bottom:1px solid var(--light) }
+.costGrid thead th { position:sticky; top:0; z-index:1; background:var(--wash); color:var(--soft) }
+.costGrid tbody tr:hover { background:#f7fbfa }
+.costGrid small { display:block; font-size:.82rem; font-weight:400; color:var(--soft) }
+.costGrid .downside { color:var(--red); font-weight:600 }
+.costGrid .upside { color:var(--good); font-weight:600 }
+.costGrid summary { color:var(--link); cursor:pointer }
+.costGrid details { max-width:180px }
+.costGrid .out { white-space:normal; overflow-wrap:anywhere }
+@media (max-width:970px) {
+  .layoutFilters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px }
+  .releaseLink { padding:16px; gap:6px }
+  .costGrid { max-height:540px }
+}
+@media (max-width:700px) {
+  .releaseStrip { grid-template-columns:1fr }
+  .releaseLink { padding:11px 16px }
+  .releaseLink+.releaseLink { border-left:0; border-top:1px solid #cde2d9 }
+  .releaseLink small,.releaseLink strong { display:inline; margin-right:12px }
+  .releaseLink strong { font-size:1.04rem }
+  .releaseLink span { display:grid; grid-template-columns:1fr auto; width:100%; row-gap:2px }
+  .releaseLink span strong { text-align:right; margin:0 }
+  .releaseLink span { font-size:.8rem }
+  .releaseTabs { display:flex; width:100%; flex-wrap:wrap }
+  .releaseTabs a { flex:auto; text-align:center; font-size:.84rem; padding:8px }
+  .layoutFilters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:15px 0 }
+  .layoutFilters .field[for="f-ref"],.layoutFilters .field[for="f-raster"],
+  .layoutFilters .field[for="f-slow"] { grid-column:1/-1 }
+  .costGrid { max-height:72vh }
+  .costGrid table,.costGrid tbody { display:block; min-width:0 }
+  .costGrid thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+  .costGrid tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .costGrid tbody th { grid-column:1/-1; background:var(--wash); display:flex; flex-wrap:wrap;
+    align-items:center; justify-content:space-between; gap:5px }
+  .costGrid tbody td { display:block; min-width:0; overflow-wrap:anywhere; padding:9px 10px }
+  .costGrid tbody td::before { content:attr(data-label); display:block; margin-bottom:3px;
+    color:var(--soft); font-size:.785rem; font-weight:600 }
+  .costGrid tbody td:has(details[open]), #httpBody .costGrid td:last-child { grid-column:1/-1 }
+  .costGrid details { max-width:none }
+  .costGrid :is(th,td) { position:static }
+}
+@media (max-width:380px) {
+  .httpFilters { grid-template-columns:1fr }
+}
+@media print {
+  .layoutFilters,.reading,.releaseTabs { display:none }
+  .costGrid { max-height:none; overflow:visible }
+  .costGrid table { min-width:0 }
+  .costGrid :is(th,td) { padding:5px; font-size:.78rem }
+}

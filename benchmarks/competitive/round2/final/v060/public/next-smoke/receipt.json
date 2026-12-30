@@ -1,0 +1,28 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "3691d04d5036c3cb798331689a064e60550add795fd2bfd52984039f6b70c7b7",
+    "previous.so": "b64ee674f1b2a2438819a7b7f9d17794822908a85ac5988df6a3997a59c54979",
+    "skarve": "92e4519d2a1409535b7dcdbb2c5d3325c50daf13b503e4fb83ed3165ed35384a"
+  },
+  "candidate": "6f9049602db87bdf02b486204a801ac706319d21",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "driver": "3b294a861af1572fc3f440ffc50aadc09894064c",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1020-azure",
+  "probes": "b020f964ae8aea0119d03c2876a0523a857127f0ff495a532ee0b0838d1a75de",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52647836152,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "next-smoke"
+}

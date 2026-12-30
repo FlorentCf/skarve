@@ -36,8 +36,11 @@ EXPERIMENTS=("fresh-known","fresh-belgium","fresh-unseen",
              "next-startup","next-belgium","next-known","next-unseen","next-factors","next-positions","next-indexes","next-smoke",
              "next-blocks")
 
-# These additional probes run on one library, without the previous.so control.
-PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("remote060","remote-repeat","round-identity","round-step","round-orthogonal")
+# Keep the round-two single-library roster stable. The release-specific recorder
+# adds its two HTTP studies only for that evaluation. Both use the same receipt checks.
+PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("round-identity","round-step","round-orthogonal")
+RELEASE_HTTP=("remote060","remote-repeat")
+ALL_PROBES=PROBE_STUDIES+RELEASE_HTTP
 
 
 def digest(b):
@@ -51,7 +54,7 @@ def verify(tables,source,candidate):
          meta["programs"]=={s:SERIES[s]["driver"] for s in meta["series"]},
          "Different candidate, run or program")
     require = {"receipt.json"}
-    if meta["study"] in PROBE_STUDIES:
+    if meta["study"] in ALL_PROBES:
         require.add("probes.json")
         must(digest(tables["probes.json"].encode())==meta["probes"], "Changed probe outputs")
     if meta["study"]=="commands":
@@ -90,7 +93,7 @@ def read_artifact(folder,source,candidate):
     must(not target.is_symlink() and target.stat().st_size<1<<20,"Invalid measurement receipt")
     payload = {"receipt.json":target.read_text(encoding="utf-8")}
     info = json.loads(payload["receipt.json"])
-    if info["study"] in PROBE_STUDIES:
+    if info["study"] in ALL_PROBES:
         probes=folder/"probes.json"
         must(not probes.is_symlink() and probes.stat().st_size<=LIMIT,"Invalid probe table")
         payload["probes.json"]=probes.read_text(encoding="utf-8")

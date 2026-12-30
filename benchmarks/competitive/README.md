@@ -4,9 +4,11 @@
 
 Save the HTML and open it in a browser. Start with the latest verification, select a build or open **Evolution** to follow the same matchups over time.
 
-- **Latest check** · `c49fa75` passed both fixes. The speed check covered Rwanda admin on one CPU.
+- **Latest check** · [HOLD for v0.6.0](round2/final/v060/README.md) on `6f90496`. Correctness passed. Four Brussels store queries took 8.75–16.07% longer than `c49fa75` across fresh processes. These compare two Skarve versions.
 - **Latest full comparison** · `23155a0` won all 302 eligible matchups against other tools. Direct and existing SKV account for 248. Setup plus four calls accounts for 54.
 - **Red results** · Earlier builds lost some matchups. The latest full study also found slowdowns when charging for conversion or timing later calls alone. SKV lost to Direct on boxes with one CPU. Select a count to see what the test timed.
+
+**v0.6.0 candidate `6f90496` · [HOLD](round2/final/v060/README.md)** · [Correctness](round2/final/v060/README.md#correctness) · [Layouts and losses](round2/final/v060/LAYOUTS.md) · [Remote cache](round2/final/v060/REMOTE.md) · [Public jobs](round2/final/v060/RUNS.md) · [Reproduce](round2/final/v060/METHODS.md)
 
 **Targeted fix `c49fa75` · [GO](round2/final/README.md)** · [Correctness](round2/final/README.md#both-blockers-cleared) · [Admin at one CPU](round2/final/README.md#rwanda-admin--one-cpu) · [Public jobs](round2/final/RUNS.md) · [Reproduce](round2/final/METHODS.md)
 

@@ -1,41 +1,44 @@
 const methods = {direct:"Direct TIFF",auto:"Existing SKV",plan:"ZonalPlan · setup + 4 calls"};
 
 function spotCheck() {
-  return `${title(`Speed check ${hash(latest)}`,
+  const last=selected, current=last.id, previous=short(last.parent);
+  const passed=Object.values(last.admin).every(r=>r.excludes_over_5);
+  return `${title(`Speed check ${hash(current)}`,
     `<button class="btn primary" id="spotExport">${icon("download")}Export CSV</button>`)}
     <div class="resultIntro">Rwanda admin · 416 areas · 1 CPU · ${last.pairs} measured pairs per method</div>
     <div class="panel spot">
-      <div class="panelTitle"><h2>All three changes stayed within 5%</h2>${badge(selected)}</div>
-      <p>${hash(latest)} took slightly longer than ${hash(parentId)} on this workload.
+      <div class="panelTitle"><h2>${passed?"All three paths cleared the 5% slowdown check":"The 5% slowdown check remains open"}</h2><span class="badge ${passed?"go":"hold"}">${passed?"PASS":"CHECK"}</span></div>
+      <p>${hash(current)} ran against ${hash(previous)} on the same worker.
         All ${fmt(last.fields)} values matched. No other tools ran in this check.</p>
       <div class="timings">
-        <div class="timing head"><span>Method</span><span>${parentId}</span><span>${latest}</span>
+        <div class="timing head"><span>Method</span><span>${previous}</span><span>${current}</span>
           <span>Paired change</span><span>Interval</span></div>
         ${Object.entries(methods).map(([k,label])=>{
           const r=last.admin[k];
           return `<div class="timing"><strong>${label}</strong>
-            <span><small>${parentId}</small>${ms(r.previous_ms,6)}</span>
-            <span><small>${latest}</small>${ms(r.candidate_ms,6)}</span>
-            <span><small>Paired change</small>+${fixed(r.change_percent)}%</span>
-            <span><small>Interval</small>+${fixed(r.change_lower)}% to +${fixed(r.change_upper)}%</span></div>`;
+            <span><small>${previous}</small>${ms(r.previous_ms,6)}</span>
+            <span><small>${current}</small>${ms(r.candidate_ms,6)}</span>
+            <span><small>Paired change</small>${signedPct(r.change_percent)}</span>
+            <span><small>Interval</small>${signedPct(r.change_lower)} to ${signedPct(r.change_upper)}</span></div>`;
         }).join("")}
       </div>
       <p>Positive means slower. Percentages use matched runs on the same worker. The two time columns show separate medians.</p>
-      <div class="refs">${runLink(last.run)} ${source("round2/final/pairs.csv","All timing pairs")}
+      <div class="refs">${runLink(last.run)} ${source(folderFor(selected)+"pairs.csv","All timing pairs")}
         ${link("Correctness checks" + icon("arrow"),route("checks"))}</div>
     </div>
     <div class="switchStudy">
       <h2>Looking for the 302 wins?</h2>
-      <p>${hash(parentId)} was the last version tested against other tools. This version only had the focused check above.</p>
+      <p>${hash(parentId)} was the last version tested against other tools. The checks on this build compare Skarve versions.</p>
       ${see(builds.get(parentId),{},"See all 302 matchups" + icon("arrow"),"btn primary")}
     </div>`;
 }
 function exportSpot() {
+  const last=selected;
   const rows=Object.entries(methods).map(([k,method])=>({candidate:last.sha,previous:last.parent,
     method,case:"admin",cpus:1,n:last.pairs,run:last.run,...last.admin[k]}));
   downloadCSV(rows,["candidate","previous","method","case","cpus","n","run","previous_ms",
     "candidate_ms","ratio","lower","upper","change_percent","change_lower","change_upper","verdict"],
-    latest+"-admin");
+    last.id+"-admin");
 }
 
 const modes={registered:"Direct + SKV",direct:"Direct",skv:"Existing SKV",specialist:"Four calls"};
@@ -65,8 +68,8 @@ function evolution() {
   }
   return `${title("How Skarve evolved")}
     <p>Follow the same matchups across builds. Each column uses that build’s own paired results.</p>
-    <p class="historyScope">${selected.id===latest ?
-      `${hash(latest)} had an admin spot check only. ${link("View timings"+icon("arrow"),route("results"))}` :
+    <p class="historyScope">${!selected.rows ?
+      `${hash(selected.id)} was tested against an earlier Skarve build. ${link("View timings"+icon("arrow"),route("results"))}` :
       timeline.some(({v})=>v===selected) ?
         `Selected build ${hash(selected.id)} · ${link("Open overview" + icon("arrow"),route("overview"))}` :
         `${hash(selected.id)} predates four-call tests.`}</p>
@@ -123,6 +126,7 @@ function guide() {
 }
 function checks() {
   const v=selected;
+  const last=v.rows ? db.final : v;
   const controls=last.controls;
   const checks=[
     ["Stepped polygons",`${fmt(last.steps)} passed, including ${fmt(last.fixed)} corrected results`],
@@ -134,16 +138,18 @@ function checks() {
     ["SKV stacks",`${fmt(controls.stacks)} query rows checked`],
     ["Platform and distribution",`All ${last.jobs} required jobs passed`]
   ];
+  if (v.id===latest) checks.push(...releaseChecks(v));
   return `${title(`Release verification ${hash(v.id)}`)}
     <div class="panel verify">
-      <div class="decision">${badge(v)} <h2>${v.status==="GO"?"Both release blockers cleared":"Release held for correctness"}</h2></div>
-      <p>${v.note} ${v.id!==latest?"Winning speed tests cannot override a wrong answer.":""}</p>
-      ${v.id===latest ? `<dl>${checks.map(([name,result])=>`<div><dt>${name}</dt><dd>${result}</dd></div>`).join("")}</dl>
-        <p>Checks also covered affine grids, partitions, codecs and remote reads. Nine HTTP profiles still read overlapping payloads.</p>` :
+      <div class="decision">${badge(v)} <h2>${v.status==="GO"?"Release checks passed":"Release on hold"}</h2></div>
+      <p>${v.id===latest ? releaseNote(v) : v.note} ${v.rows?"Winning speed tests cannot override a wrong answer.":""}</p>
+      ${v.id===latest ? repeatSummary(v) : ""}
+      ${!v.rows ? `<dl>${checks.map(([name,result])=>`<div><dt>${name}</dt><dd>${result}</dd></div>`).join("")}</dl>
+        <p>Checks also covered affine grids, partitions, codecs and remote reads. ${v.overlap ?? 9} HTTP profiles still read overlapping payloads.</p>` :
         `<p>${link("See the latest verification" + icon("arrow"),route("checks",{},latest))}</p>`}
       <div class="refs">${source(v.report,"Full verdict")} ${source(v.methods,"Protocol")}
-        ${v.id===latest ? source("round2/final/RUNS.md","Public jobs") : source(v.losses,"Recorded losses")}
-        ${link((v.id===latest?"Speed check":"Benchmark results")+icon("arrow"),route("results"))}
+        ${!v.rows ? source(folderFor(v)+"RUNS.md","Public jobs") : source(v.losses,"Recorded losses")}
+        ${link((!v.rows?"Speed check":"Benchmark results")+icon("arrow"),route("results"))}
       </div>
     </div>${guide()}`;
 }
