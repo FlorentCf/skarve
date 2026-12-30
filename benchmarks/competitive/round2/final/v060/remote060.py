@@ -260,6 +260,22 @@ def mutation(sk, obj, kind, header, signed, immutable, phase):
     return result
 
 
+def warm_change(sk, obj, kind, header, signed, immutable, answer):
+    """Default checks the all-cached read. Opt-in trusts it until the next miss."""
+    cfg = spec(obj, kind, NEW if signed else "", header_cache=header, assume_immutable=immutable)
+    start, src = opened(sk, obj, cfg)
+    out = dict(start=start, signed=signed, immutable=immutable)
+    if src:
+        with src:
+            out["first"] = obj.call(lambda: carve(src), lambda v: v==answer)
+            obj.etag = V2
+            out["reuse"] = obj.call(lambda: carve(src), lambda v: v==answer)
+            out["next"] = obj.call(lambda: carve(src, LARGE), sums)
+            out["sticky"] = sticky(sk, obj, src)
+    obj.reset()
+    return out
+
+
 def transaction(sk, obj, kind, header, signed, mutate, answer):
     config = spec(obj, kind, NEW if signed else "", header_cache=header, assume_immutable=True)
     start, src = opened(sk, obj, config)
@@ -312,6 +328,8 @@ def panel(work, kind, path):
             for phase in ("stale", "mid", "ignored", "no-payload") if not (imm and phase=="no-payload")]
         results["transactions"] = [transaction(sk, obj, kind, header, signed, mutate, answer)
             for signed in (False, True) for mutate in (False, True)]
+        results["warm_changes"] = [warm_change(sk, obj, kind, header, signed, imm, answer)
+            for signed in (False, True) for imm in (False, True)]
         results["node"] = node(work, obj, kind, file, header)
         results["leftover"] = obj.drain()
     return results

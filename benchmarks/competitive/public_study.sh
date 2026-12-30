@@ -16,7 +16,7 @@ final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
-    surface060|remote060)
+    surface060|remote060|remote-repeat)
         test "$CANDIDATE" = "$release_sha"
         components=(py engine)
         series=()
@@ -322,7 +322,7 @@ case "$1" in
             done
             cc -O2 -Wall -Wextra -Werror "$root/cli_meter.c" -o "$work/meter"
         fi
-        if [[ $STUDY == round-identity || $STUDY == surface060 || $STUDY == remote060 ]]; then
+        if [[ $STUDY == round-identity || $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             phase="install the candidate's locked Node binding dependency"
             npm ci --no-audit --no-fund --ignore-scripts --prefix "$work/engine/bindings/node"
         elif [[ $STUDY == next-coverage || $STUDY == round-admin ]]; then
@@ -344,7 +344,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == remote060 || $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == remote060 || $STUDY == remote-repeat || $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -390,10 +390,12 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == surface060 || $STUDY == remote060 ]]; then
+        if [[ $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             phase="release API controls for $STUDY"
+            probe="$STUDY"
+            if [[ $STUDY == remote-repeat ]]; then probe=remote060; fi
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
-                "$py" -B "$root/round2/final/v060/$STUDY.py" "$work" "$work/probes.json"
+                "$py" -B "$root/round2/final/v060/$probe.py" "$work" "$work/probes.json"
         elif [[ $STUDY == layout-* ]]; then
             phase="paired automatic SKV selection"
             "$py" -B "$root/round2/final/v060/layout060.py" "$work" "$work/probes.json"

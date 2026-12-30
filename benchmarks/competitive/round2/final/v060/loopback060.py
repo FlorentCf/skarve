@@ -165,7 +165,7 @@ def decode(raw, obj, kind):
     return dict(magic=raw[:4].decode(), version=struct.unpack_from("<I",raw,4)[0],
                 format=tag == (1 if kind == "geotiff" else 2), length=len(raw), data=total,
                 limit=total+128*len(ranges), ranges=ranges, total_bytes=size == len(obj.blob),
-                canonical=key == obj.url.encode(), strong=etag == V1,
+                canonical=key == obj.url.encode(), strong=etag == V1.encode("ascii"),
                 declared=struct.unpack_from("<I", raw, 40)[0], inflated=len(payload),
                 complete=pos == len(payload), safe=clean(raw) and clean(payload) and clean(stamp),
                 sha256=sha256(raw).hexdigest())
