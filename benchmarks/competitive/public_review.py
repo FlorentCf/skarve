@@ -36,7 +36,7 @@ EXPERIMENTS=("surface060","layout-belgium","layout-known","layout-unseen",
              "next-blocks")
 
 # These additional probes run on one library, without the previous.so control.
-PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("round-identity","round-step","round-orthogonal")
+PROBE_STUDIES=DIAGNOSTICS+EXPERIMENTS+("remote060","round-identity","round-step","round-orthogonal")
 
 
 def digest(b):
