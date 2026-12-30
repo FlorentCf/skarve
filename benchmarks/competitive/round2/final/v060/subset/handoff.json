@@ -1,0 +1,275 @@
+{
+  "branch": "exp/v0.6-final",
+  "branch_commit": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+  "engine": {
+    "archive_compared": true,
+    "commit": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+    "delta": {
+      "compared_with": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+      "measured_source_changes": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "bindings/node/README.md",
+        "bindings/node/header_cache.test.mjs",
+        "bindings/node/index.d.ts",
+        "bindings/node/index.mjs",
+        "bindings/node/package-lock.json",
+        "bindings/node/package.json",
+        "bindings/node/zonal.mjs",
+        "bindings/node/zonal.test.mjs",
+        "bindings/python/pyproject.toml",
+        "bindings/python/skarve/__init__.py",
+        "bindings/python/skarve/common.py",
+        "bindings/python/skarve/data_arrays.py",
+        "bindings/python/skarve/engine.py",
+        "bindings/python/skarve/outputs.py",
+        "bindings/python/skarve/projection.py",
+        "bindings/python/skarve/rasters.py",
+        "bindings/python/skarve/zonal.py",
+        "bindings/python/skarve/zones.py",
+        "include/skarve_v05.h",
+        "src/api.rs",
+        "src/batch.rs",
+        "src/cli.rs",
+        "src/coverage.rs",
+        "src/coverage/tests.rs",
+        "src/downloads.rs",
+        "src/features.rs",
+        "src/features/request.rs",
+        "src/geotiff_native.rs",
+        "src/header_cache.rs",
+        "src/hierarchy.rs",
+        "src/io.rs",
+        "src/lib.rs",
+        "src/memory_source.rs",
+        "src/reducers.rs",
+        "src/session.rs",
+        "src/shape.rs",
+        "src/shape_check.rs",
+        "src/skv.rs",
+        "src/source.rs",
+        "src/source_adapter.rs",
+        "src/streaming.rs",
+        "src/typed_reduce.rs",
+        "src/zonal.rs",
+        "src/zonal/large.rs",
+        "src/zonal/measure.rs",
+        "src/zonal/opening.rs",
+        "src/zonal/pixels.rs",
+        "src/zonal/plan.rs",
+        "src/zonal/request.rs",
+        "src/zonal/statistics.rs",
+        "src/zonal/survey.rs",
+        "src/zonal/tally.rs",
+        "src/zonal/tests.rs",
+        "src/zonal/tiling.rs"
+      ],
+      "review_other_paths": [
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "CITATION.cff",
+        "README.md",
+        "docs/INSTALL.md",
+        "docs/REGISTRY_PACKAGES.md",
+        "docs/api.md",
+        "docs/capability-manifest.json",
+        "docs/rust.md",
+        "docs/skv.md",
+        "docs/sources-and-caching.md",
+        "examples/rust-consumer/Cargo.lock",
+        "examples/rust-consumer/Cargo.toml",
+        "tests/portable.txt",
+        "tests/remote_cold_start.rs",
+        "tests/skv_directory_ranges.rs",
+        "tests/skv_installed.py",
+        "tests/skv_installed_node.mjs",
+        "tests/skv_predictor.rs",
+        "tests/skv_stack_guard.c",
+        "tests/skv_stack_guard.py",
+        "tests/test_exact_quantiles.py",
+        "tests/test_header_cache.py",
+        "tests/test_python_rasters.py",
+        "tests/test_remote_rasters.py",
+        "tests/test_reprojection.py",
+        "tests/test_zonal_plan.py",
+        "tests/test_zonal_stats.py"
+      ],
+      "same_commit": false
+    },
+    "git_listing_sha256": "bdc1e08cb179cad9b9b180787e6e109644815952d38b9e933335d4e607a09518",
+    "registration_commit": "2f106f3738526b51fe4cb2eb767e5907008063b7",
+    "tracked_files": 658,
+    "tree": "4519d573572da56839fb34b0b73de940daa7bb98",
+    "verified_locks": [
+      "BENCHMARK_METHODOLOGY.md",
+      "holdout.json",
+      "sources.json",
+      "registration.json",
+      "prepare.py"
+    ]
+  },
+  "handoff": {
+    "body_sha256": "0a9823e4fb23f4d80193b8675b30cbfdfa8d326b1f7dad446808690ec9b98888",
+    "commit": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+    "created_at": "2026-12-30T09:41:46Z",
+    "html_url": "https://github.com/FlorentCf/skarve/pull/20#issuecomment-8216772879",
+    "id": 8216772879,
+    "updated_at": "2026-12-30T09:41:46Z"
+  },
+  "workflows": [
+    {
+      "conclusion": "success",
+      "created_at": "2026-12-30T08:57:42Z",
+      "event": "workflow_dispatch",
+      "head_branch": "exp/v0.6-final",
+      "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+      "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52716403776",
+      "id": 52716403776,
+      "jobs": [
+        {
+          "completed_at": "2026-12-30T09:17:57Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163151052156,
+          "name": "linux (exactextract)"
+        },
+        {
+          "completed_at": "2026-12-30T09:35:55Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163151052457,
+          "name": "linux (native)"
+        },
+        {
+          "completed_at": "2026-12-30T09:32:59Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163151052488,
+          "name": "macos"
+        },
+        {
+          "completed_at": "2026-12-30T09:25:38Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163151052552,
+          "name": "windows"
+        },
+        {
+          "completed_at": "2026-12-30T08:57:43Z",
+          "conclusion": "skipped",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163151054701,
+          "name": "dependency-review"
+        }
+      ],
+      "path": ".github/workflows/ci.yml",
+      "run_attempt": 1,
+      "updated_at": "2026-12-30T09:35:55Z"
+    },
+    {
+      "conclusion": "success",
+      "created_at": "2026-12-30T08:57:43Z",
+      "event": "workflow_dispatch",
+      "head_branch": "exp/v0.6-final",
+      "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+      "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52716407248",
+      "id": 52716407248,
+      "jobs": [
+        {
+          "completed_at": "2026-12-30T09:03:00Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173891000,
+          "name": "alpine-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T09:41:11Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173891137,
+          "name": "npm install on macos-arm64"
+        },
+        {
+          "completed_at": "2026-12-30T09:09:03Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173891709,
+          "name": "macos-arm64"
+        },
+        {
+          "completed_at": "2026-12-30T09:09:08Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173892233,
+          "name": "windows-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T09:24:40Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173892346,
+          "name": "macos-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T09:25:06Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173892446,
+          "name": "npm install on linux-arm64"
+        },
+        {
+          "completed_at": "2026-12-30T09:26:18Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173892795,
+          "name": "npm install on macos-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T09:25:08Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173892870,
+          "name": "npm install on linux-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T09:25:43Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173893252,
+          "name": "npm install on windows-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T09:05:40Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173940398,
+          "name": "linux-arm64"
+        },
+        {
+          "completed_at": "2026-12-30T09:03:35Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173945345,
+          "name": "alpine-arm64"
+        },
+        {
+          "completed_at": "2026-12-30T09:06:23Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173950267,
+          "name": "linux-x86_64"
+        },
+        {
+          "completed_at": "2026-12-30T08:58:16Z",
+          "conclusion": "success",
+          "head_sha": "516d5cc6d4847370806bf7aececb871689ce5e3e",
+          "id": 163173951433,
+          "name": "npm package"
+        }
+      ],
+      "path": ".github/workflows/build-wheels.yml",
+      "run_attempt": 2,
+      "updated_at": "2026-12-30T09:41:12Z"
+    }
+  ]
+}

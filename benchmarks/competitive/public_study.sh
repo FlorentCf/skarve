@@ -13,29 +13,32 @@ trap 'echo "::error title=Locked study::Failure during $phase at public_study.sh
 test "$(git rev-parse --verify "$CANDIDATE^{commit}")" = "$CANDIDATE"
 release_sha=6f9049602db87bdf02b486204a801ac706319d21
 final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
+subset_sha=516d5cc6d4847370806bf7aececb871689ce5e3e
+subset="$root/round2/final/v060/subset"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
     surface060|remote060|remote-repeat)
-        test "$CANDIDATE" = "$release_sha"
+        [[ $STUDY != remote060 || $CANDIDATE == "$release_sha" ]]
+        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
         series=()
         ;;
     layout-known|layout-belgium|layout-unseen|fresh-known|fresh-belgium|fresh-unseen)
-        test "$CANDIDATE" = "$release_sha"
+        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
         if [[ $STUDY == layout-belgium || $STUDY == fresh-belgium ]]; then components+=(gdal); fi
         if [[ $STUDY != layout-unseen && $STUDY != fresh-unseen ]]; then reference=(landsat weather stack); fi
         series=()
         ;;
     final-admin)
-        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" ]]
+        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
         reference=(admin)
         series=()
         ;;
     final-transfer)
-        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" ]]
+        [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
         series=()
         ;;
@@ -46,7 +49,7 @@ case "${STUDY:?}" in
         series=()
         ;;
     round-identity|round-step|round-orthogonal)
-        [[ $CANDIDATE == "$release_sha" || $CANDIDATE == "$final_sha" || $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]
+        [[ $CANDIDATE == "$subset_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$final_sha" || $CANDIDATE == 23155a0104652c80d4603c5bdca6d126e077a106 ]]
         components=(py engine)
         series=()
         ;;
@@ -279,7 +282,7 @@ case "$1" in
         elif [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
             phase="build the frozen same-worker control"
             control=23155a0104652c80d4603c5bdca6d126e077a106
-            if [[ $CANDIDATE == "$release_sha" && $STUDY == final-admin ]]; then control="$final_sha"; fi
+            if [[ ( $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ) && $STUDY == final-admin ]]; then control="$final_sha"; fi
             CANDIDATE="$control" bash "$root/env/install.sh" "$work/previous" engine
             if [[ $STUDY == final-transfer ]]; then
                 for src in "$work/engine" "$work/previous/engine"; do
@@ -293,7 +296,7 @@ case "$1" in
                 --target "$work/weights/libs" -r "$root/env/wheels/operators.lock"
         elif [[ $STUDY == next-* ]]; then
             phase="build the frozen RC for paired control and backward reads"
-            if [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" ]]; then
+            if [[ $CANDIDATE == "$final_sha" || $CANDIDATE == "$release_sha" || $CANDIDATE == "$subset_sha" ]]; then
                 case "$STUDY" in
                     next-gate|next-smoke|next-depth|next-extent|next-metadata) ;;
                     *) exit 2 ;;
@@ -390,7 +393,13 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
+        if [[ $CANDIDATE == "$subset_sha" && ( $STUDY == next-* || $STUDY == round-* || $STUDY == final-* || $STUDY == layout-* || $STUDY == surface060 || $STUDY == remote-repeat ) ]]; then
+            phase="repeat the release panel on 516d5cc"
+            if [[ $STUDY != final-admin && $STUDY != layout-* ]]; then
+                export PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so"
+            fi
+            "$py" -B "$subset/run516.py" measure "$work" "$work/probes.json"
+        elif [[ $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             phase="release API controls for $STUDY"
             probe="$STUDY"
             if [[ $STUDY == remote-repeat ]]; then probe=remote060; fi
@@ -487,7 +496,11 @@ case "$1" in
         if [[ $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             recorder="$root/round2/final/v060/record060.py"
         fi
-        "$py" -B "$recorder" "$work" "$PWD/scratch/locked" "${series[@]}"
+        if [[ $CANDIDATE == "$subset_sha" && $STUDY == remote-repeat ]]; then
+            "$py" -B "$subset/run516.py" record "$work" "$PWD/scratch/locked"
+        else
+            "$py" -B "$recorder" "$work" "$PWD/scratch/locked" "${series[@]}"
+        fi
         ;;
     *) exit 2 ;;
 esac
