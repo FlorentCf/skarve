@@ -18,7 +18,7 @@ subset="$root/round2/final/v060/subset"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
-    local516)
+    local516|query516)
         [[ $CANDIDATE == "$subset_sha" ]]
         components=(py engine)
         series=()
@@ -282,7 +282,7 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == layout-* || $STUDY == fresh-* || $STUDY == surface060 || $STUDY == local516 ]]; then
+        if [[ $STUDY == layout-* || $STUDY == fresh-* || $STUDY == surface060 || $STUDY == local516 || $STUDY == query516 ]]; then
             phase="build the approved layout control"
             CANDIDATE="$final_sha" bash "$root/env/install.sh" "$work/previous" engine
         elif [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
@@ -331,9 +331,12 @@ case "$1" in
             done
             cc -O2 -Wall -Wextra -Werror "$root/cli_meter.c" -o "$work/meter"
         fi
-        if [[ $STUDY == round-identity || $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
+        if [[ $STUDY == query516 || $STUDY == round-identity || $STUDY == surface060 || $STUDY == remote060 || $STUDY == remote-repeat ]]; then
             phase="install the candidate's locked Node binding dependency"
             npm ci --no-audit --no-fund --ignore-scripts --prefix "$work/engine/bindings/node"
+            if [[ $STUDY == query516 ]]; then
+                npm ci --no-audit --no-fund --ignore-scripts --prefix "$work/previous/engine/bindings/node"
+            fi
         elif [[ $STUDY == next-coverage || $STUDY == round-admin ]]; then
             phase="build the second Rust coverage revision"
             if [[ $STUDY == next-coverage ]]; then bash "$root/env/cbr.sh" "$work"; fi
@@ -353,7 +356,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == local516 || $STUDY == remote060 || $STUDY == remote-repeat || $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == query516 || $STUDY == local516 || $STUDY == remote060 || $STUDY == remote-repeat || $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -399,10 +402,10 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == local516 ]]; then
+        if [[ $STUDY == local516 || $STUDY == query516 ]]; then
             phase="check compact local zones, immutable SKV and concurrent reads"
             PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
-                "$py" -B "$subset/local516.py" "$work" "$work/probes.json"
+                "$py" -B "$subset/$STUDY.py" "$work" "$work/probes.json"
         elif [[ $CANDIDATE == "$subset_sha" && ( $STUDY == next-* || $STUDY == round-* || $STUDY == final-* || $STUDY == layout-* || $STUDY == surface060 || $STUDY == remote-repeat ) ]]; then
             phase="repeat the release panel on 516d5cc"
             if [[ $STUDY != final-admin && $STUDY != layout-* ]]; then
