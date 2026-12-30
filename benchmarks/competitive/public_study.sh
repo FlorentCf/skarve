@@ -20,6 +20,11 @@ retest="$subset/retest"
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    fresh-grid-a|fresh-grid-b)
+        [[ $CANDIDATE == "$retest_sha" ]]
+        components=(py engine)
+        series=()
+        ;;
     spans-check|remote-128)
         [[ $CANDIDATE == "$retest_sha" ]]
         components=(py engine)
@@ -372,7 +377,7 @@ case "$1" in
         phase="holdout generation"
         "$py" "$root/prepare.py" --work "$work/frozen"
         cmp "$root/holdout.json" "$work/frozen/holdout.json"
-        if [[ $STUDY == next-unseen || $STUDY == layout-unseen || $STUDY == fresh-unseen || $STUDY == fresh-direct-* ]]; then
+        if [[ $STUDY == next-unseen || $STUDY == layout-unseen || $STUDY == fresh-unseen || $STUDY == fresh-direct-* || $STUDY == fresh-grid-* ]]; then
             echo "Transfer grids and answers generated together on this worker"
             exit 0
         fi
@@ -409,7 +414,10 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $CANDIDATE == "$retest_sha" && ( $STUDY == local516 || $STUDY == query516 ||
+        if [[ $CANDIDATE == "$retest_sha" && $STUDY == fresh-grid-* ]]; then
+            phase="repeat the registered automatic SKV grid"
+            "$py" -B "$retest/grid.py" "$work" "$work/probes.json"
+        elif [[ $CANDIDATE == "$retest_sha" && ( $STUDY == local516 || $STUDY == query516 ||
                 $STUDY == next-* || $STUDY == round-* || $STUDY == final-* || $STUDY == surface060 ||
                 $STUDY == remote-repeat || $STUDY == remote-128 || $STUDY == spans-check ||
                 $STUDY == layout-* || $STUDY == fresh-* ) ]]; then
