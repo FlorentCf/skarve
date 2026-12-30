@@ -16,6 +16,11 @@ final_sha=c49fa75d281e2b8d934fb5c1d5bd436eee02842f
 reference=()
 components=(py engine gdal)
 case "${STUDY:?}" in
+    surface060)
+        test "$CANDIDATE" = "$release_sha"
+        components=(py engine)
+        series=()
+        ;;
     layout-known|layout-belgium|layout-unseen)
         test "$CANDIDATE" = "$release_sha"
         components=(py engine)
@@ -268,7 +273,7 @@ case "$1" in
                 exit 1
             fi
         done
-        if [[ $STUDY == layout-* ]]; then
+        if [[ $STUDY == layout-* || $STUDY == surface060 ]]; then
             phase="build the approved layout control"
             CANDIDATE="$final_sha" bash "$root/env/install.sh" "$work/previous" engine
         elif [[ $STUDY == final-transfer || $STUDY == final-admin ]]; then
@@ -317,7 +322,7 @@ case "$1" in
             done
             cc -O2 -Wall -Wextra -Werror "$root/cli_meter.c" -o "$work/meter"
         fi
-        if [[ $STUDY == round-identity ]]; then
+        if [[ $STUDY == round-identity || $STUDY == surface060 ]]; then
             phase="install the candidate's locked Node binding dependency"
             npm ci --no-audit --no-fund --ignore-scripts --prefix "$work/engine/bindings/node"
         elif [[ $STUDY == next-coverage || $STUDY == round-admin ]]; then
@@ -339,7 +344,7 @@ case "$1" in
         df -h "$work"
         ;;
     inputs)
-        if [[ $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
+        if [[ $STUDY == surface060 || $STUDY == final-transfer || $STUDY == round-identity || $STUDY == round-step || $STUDY == round-orthogonal || $STUDY == next-gate || $STUDY == next-smoke || $STUDY == next-depth || $STUDY == next-extent || $STUDY == next-metadata || $STUDY == challenge || $STUDY == partitions || $STUDY == prefixes ]]; then
             echo "All generated fixtures are checked inside the diagnostic."
             exit 0
         fi
@@ -385,7 +390,11 @@ case "$1" in
         fi
         ;;
     measure)
-        if [[ $STUDY == layout-* ]]; then
+        if [[ $STUDY == surface060 ]]; then
+            phase="release API, version and cross-read controls"
+            PYTHONPATH="$root:$work/engine/bindings/python" SKARVE_LIBRARY="$work/engine/target/release/libraster_engine.so" \
+                "$py" -B "$root/round2/final/v060/$STUDY.py" "$work" "$work/probes.json"
+        elif [[ $STUDY == layout-* ]]; then
             phase="paired automatic SKV selection"
             "$py" -B "$root/round2/final/v060/layout060.py" "$work" "$work/probes.json"
         elif [[ $CANDIDATE == "$release_sha" && ( $STUDY == final-* || $STUDY == round-* || $STUDY == next-* ) ]]; then
