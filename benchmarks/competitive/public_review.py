@@ -126,6 +126,9 @@ def encode(tables,source,candidate,parts):
     # only their transport copies. Every review still has to match the
     # original measurement receipt and the digest of uncompressed records.
     preset = 6 if meta["study"] in ("next-horizon","fresh-direct-a") else 5
+    # Page 147 was shortened in review 52818930652. Repack this same artifact only.
+    if source == 52815327593 and meta["study"] == "fresh-known":
+        preset = 6
     payload = base64.urlsafe_b64encode(lzma.compress(plain,preset=preset)).decode()
     pages = [payload[j:j+PART] for j in range(0,len(payload),PART)]
     must(len(pages)<=parts*PER_JOB,"Choose more review parts")
