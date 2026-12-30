@@ -38,8 +38,66 @@ async function test(page) {
   };
 
   assert.deepEqual(errors, []);
-  assert.equal(await page.inputValue("#version"), "516d5cc");
-  assert.equal(await page.locator("#version option").count(), 7);
+  assert.equal(await page.inputValue("#version"), "8a91b07");
+  assert.equal(await page.locator("#version option").count(), 8);
+  assert.match(await text(".release"), /HOLD.*8a91b07.*of 9.*Rust pointer check/s);
+  assert.match(await text(".report h2"), /23155a0/);
+  assert.match(await text(".breakdown h3"), /302 of 302/);
+  const recent=await el("#data").evaluate(node=>JSON.parse(node.textContent).release);
+  assert.match(await text(".release .layoutLoss"),/another layout in 12 cases/);
+  await click(".release .layoutLoss");
+  await el("#layoutBody").waitFor();
+  assert.equal(await page.inputValue("#f-ref"),"other");
+  assert.equal(await page.inputValue("#f-slow"),"loss");
+  assert.equal(await page.locator(".costGrid tbody tr").count(),recent.lossesSummary.alternative);
+  await nav("overview");
+  await nav("checks");
+  assert.match(await text(".verify"), /pointer can advance.*All eight writes.*55,296 values/s);
+  await nav("results");
+  assert.match(await text("#content h1"), /Release targets.*8a91b07/);
+  assert.equal(await page.locator("#storePanel tbody tr").count(),14);
+  const exports=await download("#storeExport","8a91b07-targets",42);
+  assert.ok(exports.slice(1).every(row=>row.includes('"c49fa75')));
+  assert.equal(exports.slice(1).filter(row=>row.includes('"direct"')).length,18);
+  await click('.viewStarts[data-target="1"]');
+  assert.equal(await page.inputValue("#f-store"),"1");
+  assert.equal(await page.locator("#launchPlot button").count(),63);
+  const directStarts=await download("#launchExport","8a91b07-starts-byte-direct-last-1",63);
+  assert.ok(directStarts.slice(1).every(row=>row.includes('"byte"') && row.includes('"direct"')));
+  assert.match(page.url(),/target=1/);
+  await select("#f-store","8");
+  await download("#launchExport","8a91b07-starts-noise-default-last-4",63);
+  await click('#storePanel tr:nth-child(2) summary');
+  await click('#storePanel details[open] a.action');
+  await el("#layoutBody").waitFor();
+  assert.equal(await page.inputValue("#f-ref"),"rc-direct");
+  assert.equal(await page.locator(".costGrid tbody tr").count(),1);
+  await select("#f-ref","all");
+  for (const key of ["bands","raster","cores"]) await select("#f-"+key,"");
+  await click(".edgeDetails summary");
+  const fixedEdge=await download("#edgeExport","8a91b07-both256",72);
+  assert.equal(fixedEdge.slice(1).filter(row=>row.includes('"loss"')).length,3);
+  await select("#f-slow","initialGate");
+  const earlyGate=await download("#layoutExport","8a91b07-layouts",recent.stability.original);
+  assert.ok(earlyGate[0].includes("control_b_change_pct"));
+  await click("#layoutBody .costGrid tbody summary");
+  assert.match(await text("#layoutBody .costGrid tbody details[open]"),/First-pass check A.*First-pass check B/s);
+  await select("#f-slow","extra");
+  await download("#layoutExport","8a91b07-layouts",48);
+  await select("#f-slow","regressions");
+  assert.equal(await page.locator(".costGrid tbody tr").count(),recent.lossesSummary.regressions);
+  await select("#f-slow","repeated");
+  await download("#layoutExport","8a91b07-layouts",recent.layout.filter(r=>r.repeat!=null).length);
+  await click('.releaseTabs a[href*="view=http"]');
+  await el("#f-trial").waitFor();
+  for (const kind of ["remote","fixedRemote"]) {
+    await select("#f-trial",kind);
+    const http=await download("#httpExport","8a91b07-http",6);
+    assert.ok(http.slice(1).every(row=>row.includes(`"${recent[kind].source}"`)));
+    assert.equal(http.slice(1).filter(row=>row.includes(`"${recent[kind].edge}"`)).length,3);
+  }
+  await nav("overview");
+  await version("516d5cc");
   assert.match(await text(".release"), /HOLD.*516d5cc.*3 of 4.*6 Direct and 2 SKV/s);
   await click('.release a[href*="regressions"]');
   await el("#layoutBody").waitFor();
@@ -77,10 +135,14 @@ async function test(page) {
   assert.equal(await page.locator("details[open] .out").count(),3);
   await click('a[href*="mode=release"]');
   await el("#releaseHistory").waitFor();
-  assert.equal(await page.locator(".chartRow").count(),4);
-  assert.equal(await page.locator(".timeMark").count(),8);
+  assert.equal(await page.locator(".chartRow").count(),8);
+  assert.equal(await page.locator(".timeMark").count(),24);
+  assert.equal(await page.locator(".timeMark.missing").count(),4);
   await select("#f-raster","");
-  assert.equal(await page.locator(".chartRow").count(),6);
+  assert.equal(await page.locator(".chartRow").count(),72);
+  await select("#f-sample","directFresh");
+  assert.equal(await page.locator(".chartRow").count(),72);
+  assert.equal(await page.locator(".chartRow a[href*='8a91b07']").count(),72);
   await select("#f-sample","initial");
   assert.equal(await page.locator(".chartRow").count(),72);
   await select("#f-sample","direct");
@@ -110,7 +172,7 @@ async function test(page) {
   await download("#layoutExport","516d5cc-layouts",72);
   await select("#f-ref","all");
   assert.equal(await page.locator(".costGrid tbody tr").count(),101);
-  const latestData=await page.locator("#data").evaluate(node=>JSON.parse(node.textContent).release);
+  const latestData=await page.locator("#data").evaluate(node=>JSON.parse(node.textContent).subset);
   const bothLost = r => ["a","b"].every(letter=>r["extra_"+letter+"_result"]==="loss");
   const regressions=latestData.layout.filter(r=>["rc-direct","rc-skv"].includes(r.reference) &&
     (r.repeat_result==="loss" || bothLost(r)));
@@ -159,7 +221,8 @@ async function test(page) {
   await select("#f-slow","yes");
   const signals=await page.locator(".costGrid tbody tr").count();
   assert.equal(signals,25);
-  assert.equal(signals,await page.locator(".costGrid tbody td:nth-child(4).downside").count());
+  assert.equal(signals,await page.locator(".costGrid tbody td:nth-child(4).warningTime").count());
+  assert.equal(await page.locator(".costGrid tbody td:nth-child(4).downside").count(),0);
   await download("#layoutExport","6f90496-layouts",signals);
   await select("#f-slow","loss");
   const confirmed=await page.locator(".costGrid tbody tr").count();
@@ -304,6 +367,8 @@ async function test(page) {
     const overflow = await page.evaluate(() => {
       const bad = [];
       for (const view of ["overview","overview?v=63efb72","overview?v=d4207ab","checks","results",
+        "results?view=layout&ref=all&slow=extra","results?view=http","results?view=admin","results?view=stores&target=8",
+        "evolution?mode=release&sample=directFresh","results?v=516d5cc&view=stores",
         "results?v=516d5cc&view=admin","results?v=516d5cc&view=layout","results?v=516d5cc&view=http",
         "results?v=6f90496&view=layout","results?v=6f90496&view=http","results?v=c49fa75",
         "results?v=23155a0&group=signals","results?v=23155a0&group=paid&outcome=slower",

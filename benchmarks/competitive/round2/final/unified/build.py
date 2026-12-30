@@ -130,10 +130,14 @@ def final_check():
                 admin=admin["results"], run=admin["source"])
 
 
-def release_check(final, *, subset=False):
+def release_check(final, *, subset=False, retest=False):
+    subset = subset or retest
     folder = "round2/final/v060" + ("/subset" if subset else "")
     target = ("516d5cc6d4847370806bf7aececb871689ce5e3e" if subset else
               "6f9049602db87bdf02b486204a801ac706319d21")
+    if retest:
+        folder += "/retest"
+        target = "8a91b079d5c5652b2430c2292e8ede65ce8dfb0c"
     data = read(folder+"/summary.json")
     runs = {r["study"]:r["source"] for r in read(folder+"/runs.json")}
     admin = data["admin"]
@@ -178,14 +182,24 @@ def release_check(final, *, subset=False):
           "Incomplete public follow-up")
     if subset:
         check(all("repeat" in r for r in layout if r["reference"]=="rc-skv"),"Missing auto follow-up")
-        for name,ids in [
-            ("direct-repeats",{"a":"fresh-direct-a","b":"fresh-direct-b"}),
-            ("portability",{"c":"unseen-check-a","d":"unseen-check-b"})
-        ]:
+        if retest:
+            check(all("repeat" in r for r in layout if r["reference"].startswith("rc-")),
+                  "Missing version comparison")
+        panels = {
+            "direct-repeats": ({"a":"fresh-direct-a","b":"fresh-direct-b"},"rc-direct",24),
+            "grid-repeats": ({"a":"fresh-grid-a","b":"fresh-grid-b"},"rc-skv",24)
+        }
+        if not retest:
+            panels.pop("grid-repeats")
+            panels["portability"] = ({"c":"unseen-check-a","d":"unseen-check-b"},None,36)
+        for name,(ids,ref,n) in panels.items():
+            settings = set()
             for more in table(folder,name):
-                item = lookup[more["case"],more["shape"],int(more["cpus"]),more["reference"]]
+                identity = (more["case"],more["shape"],int(more["cpus"]),more["reference"])
+                settings.add(identity)
+                item = lookup[identity]
                 check(item["panel"]=="unseen" and
-                      (item["reference"]=="rc-direct" if name=="direct-repeats" else "repeat" in item),
+                      (item["reference"]==ref if ref else "repeat" in item),
                       "Unexpected supplemental repeat")
                 worker, = (k for k,tag in ids.items() if runs[tag]==int(more["run"]))
                 for field in ("run","change_pct","current_ms","reference_ms","lower","upper","result"):
@@ -193,26 +207,83 @@ def release_check(final, *, subset=False):
                     check(key not in item,"Duplicate supplemental repeat")
                     item[key] = (more[field] if field=="result" else int(more[field]) if field=="run"
                                  else float(more[field]))
-        other = [r for r in layout if "extra_c_result" in r and "extra_d_result" in r]
-        check(len(other)==36 and sum(r["extra_c_result"]==r["extra_d_result"]==r["repeat_result"]=="loss"
-              for r in other)==data["portability"]["repeated_on_both"],"Missing secondary repeats")
-        extra = [r for r in layout if "extra_a_result" in r and "extra_b_result" in r]
-        check(len(extra)==24 and sum(r["extra_a_result"]==r["extra_b_result"]=="loss" for r in extra)
-              ==data["direct_screen"]["both"],"Missing extra workers")
+            items = [lookup[k] for k in settings]
+            check(len(items)==n and all("extra_"+k+"_result" in r for k in ids for r in items),
+                  "Missing extra workers")
+            if ref:
+                screen = "direct_screen" if ref=="rc-direct" else "grid_screen"
+                check(sum(r["extra_a_result"]==r["extra_b_result"]=="loss" for r in items)==
+                      data[screen]["both"],"Unexpected worker outcome")
+            else:
+                check(sum(r["extra_c_result"]==r["extra_d_result"]==r["repeat_result"]=="loss"
+                          for r in items)==data["portability"]["repeated_on_both"],"Missing secondary repeats")
+        if retest:
+            check(sum(r["reference"].startswith("rc-") and
+                      (r["repeat_result"]=="loss" or r.get("extra_a_result")==r.get("extra_b_result")=="loss")
+                      for r in layout)==data["losses"]["regressions"],"Miscounted regressions")
+            for r in layout:
+                r["first_blocks"] = r["result"]=="loss" and (
+                    r["reference"]==r["target"] or r["target"]=="band256" and r["reference"]=="rc-skv")
+            for fixed in table(folder,"edge256"):
+                item = lookup[fixed["case"],fixed["shape"],int(fixed["cpus"]),"rc-skv"]
+                check(item["run"]==int(fixed["run"]) and item["target"]==fixed["chosen"] and
+                      "fixed_ms" not in item and item["reference_ms"]==float(fixed["reference_ms"]),
+                      "Unmatched fixed-edge record")
+                item["fixed_recipe"] = fixed["previous"]
+                item["fixed_result"] = fixed["result"]
+                for name in ("change_pct","lower","upper","ratio"):
+                    item["fixed_"+name] = float(fixed[name])
+                item["fixed_ms"] = float(fixed["fixed_ms"])
+                check((item["fixed_upper"]<20/21)==(item["fixed_result"]=="loss"),"Wrong 256 decision")
+            check(sum("fixed_ms" in r for r in layout)==72,"Missing 256 comparison")
+            diag = read(folder+"/stability-runs.json")
+            match = {r["source"]:r["variant"] for r in diag}
+            check(len(match)==len(diag)==data["stability"]["runs"],"Missing diagnostic")
+            for t in table(folder,"stability"):
+                item = lookup[t["case"],t["shape"],int(t["cpus"]),t["reference"]]
+                check(item["first_blocks"]==(t["original_gate"]=="True"),"Gate mismatch")
+                if t["worker"]=="first":
+                    check(item["run"]==int(t["run"]) and item["change_pct"]==float(t["change_pct"]),
+                          "Changed first pass")
+                    continue
+                worker = match[int(t["run"])]
+                check(worker==t["worker"] and "control_"+worker+"_run" not in item,"Wrong worker")
+                for name in ("run","change_pct","current_ms","reference_ms","lower","upper","result"):
+                    item["control_"+worker+"_"+name] = (t[name] if name=="result" else
+                        int(t[name]) if name=="run" else float(t[name]))
+            for worker in ("a","b"):
+                check(all(("control_"+worker+"_run" in r)==(r["panel"] in data["stability"]["panels"])
+                          for r in layout),"Missing comparison on diagnostic worker")
+            check(sum(r["first_blocks"] for r in layout)==data["stability"]["original"]==
+                  data["losses"]["first_blocking"],"Wrong first-pass count")
         gate = data["primary"]
         check(len(gate["rows"])==6 and sum(r["primary"] for r in gate["rows"])==4 and
               gate["cleared"]==sum(r["primary"] and r["cleared"] for r in gate["rows"]),
               "Incomplete release gate")
-        launches = [r for file in ("launches","extra-launches") for r in table(folder,file)
-                    if r["case"]=="brussels_20_stores" and r["reference"]=="rc-skv"]
-        for r in gate["rows"]:
-            row = lookup[r["case"],r["shape"],r["cpus"],r["reference"]]
-            check(r["workers"][0]["run"]==row["repeat_run"] and
+        targets = data.get("targets",{}).get("rows",[])
+        files = ["launches","extra-launches"]
+        if retest:
+            check(len(targets)==8 and sum(r["cleared"] for r in targets)==data["targets"]["cleared"]
+                  and len({(r["case"],r["shape"],r["cpus"],r["reference"]) for r in targets})==8,
+                  "Incomplete retest")
+            files += ["direct-launches","grid-launches"]
+        launches = {}
+        for file in files:
+            for v in table(folder,file):
+                k = v["case"],v["shape"],int(v["cpus"]),v["reference"],int(v["run"])
+                launches.setdefault(k,[]).append(v)
+        for r in gate["rows"]+targets:
+            identity = r["case"],r["shape"],r["cpus"],r["reference"]
+            row = lookup[identity]
+            store = r["case"]=="brussels_20_stores"
+            extra = "stores" if store else "direct" if r["method"]=="direct" else "grid"
+            main = "fresh-belgium" if store else "fresh-unseen"
+            check(store==("primary" in r) and r["workers"][0]["run"]==row["repeat_run"] and
                   r["workers"][0]["change_pct"]==row["repeat"] and
-                  {w["run"] for w in r["workers"]}==
-                  {runs[t] for t in ("fresh-belgium","fresh-stores-a","fresh-stores-b")} and
+                  [w["run"] for w in r["workers"]]==
+                  [runs[t] for t in (main,"fresh-"+extra+"-a","fresh-"+extra+"-b")] and
                   r["cleared"]==(r["lower"]>20/21 and all(w["ratio"]>20/21 for w in r["workers"])),
-                  "Wrong store estimate")
+                  "Wrong target estimate")
             r["samples"] = []
             for worker in r["workers"]:
                 points = [dict(run=worker["run"],launch=int(v["launch"]),first=v["first"],
@@ -220,17 +291,19 @@ def release_check(final, *, subset=False):
                                ratio=float(v["ratio"]),
                                current_cpu_ms=float(v["current_cpu_ms"]),reference_cpu_ms=float(v["reference_cpu_ms"]),
                                current_logical_read=int(v["current_logical_read"]),
-                               reference_logical_read=int(v["reference_logical_read"])) for v in launches
-                          if v["shape"]==r["shape"] and int(v["cpus"])==r["cpus"] and
-                          int(v["run"])==worker["run"]]
+                               reference_logical_read=int(v["reference_logical_read"]))
+                          for v in launches[(*identity,worker["run"])]]
                 check([v["launch"] for v in points]==list(range(21)) and
                       median(v["ratio"] for v in points)==worker["ratio"] and
                       sum(v["ratio"]<20/21 for v in points)==worker["over"],"Changed worker detail")
                 r["samples"].extend(points)
             pooled = sorted(v["ratio"] for v in r["samples"])
-            check([pooled[i] for i in (21,31,41)]==[r["lower"],r["ratio"],r["upper"]],
+            ranks = (21,31,41) if store else (20,31,42)
+            check([pooled[i] for i in ranks]==[r["lower"],r["ratio"],r["upper"]],
                   "Combined launch distribution changed")
     return dict(sha=data["candidate"],parent=data["baseline"],status=data["verdict"],folder=folder,
+                targets=data.get("targets"),stability=data.get("stability"),review=data.get("source_review"),spans=data.get("spans"),
+                fixedRemote=data.get("fixed_remote"),grid=data.get("grid_screen"),lossesSummary=data.get("losses"),
                 gate=data.get("primary"),screen=data.get("direct_screen"),local=data.get("local"),bindings=data.get("bindings"),
                 issues=data["issues"],jobs=sum(data["release"]["passed"]),steps=data["steps"]["checked"],
                 fixed=data["steps"]["delta"]["repaired"],ids=data["identity"]["unique"],
@@ -266,7 +339,8 @@ def model():
             rows.append(pack(row, codes))
         versions.append(dict(sha=sha, folder=folder, rows=rows, prices=prices))
     return dict(source=SOURCE, final=final, previous=release_check(final),
-                release=release_check(final,subset=True), versions=versions, labels=labels, codes=list(codes),
+                subset=release_check(final,subset=True), release=release_check(final,retest=True),
+                versions=versions, labels=labels, codes=list(codes),
                 categories=CATEGORIES, measures=MEASURES)
 
 

@@ -102,8 +102,54 @@ class Dashboard(unittest.TestCase):
             self.assertEqual(Counter(map(identity, rows)),
                              Counter(map(identity, build.table(v["folder"], "losses"))))
 
-    def test_brussels_recheck(self):
+    def test_retest(self):
         new = self.data["release"]
+        old = self.data["subset"]
+        self.assertEqual(new["sha"],"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c")
+        self.assertEqual(new["parent"],self.data["final"]["sha"])
+        self.assertEqual(new["folder"],old["folder"]+"/retest")
+        self.assertEqual((new["studies"],new["fields"],new["jobs"]),(33,309504,17))
+        self.assertTrue(all(r["excludes_over_5"] and r["identical"]==62 for r in new["admin"].values()))
+        self.assertEqual(new["local"]["current"]["late_cache"],0)
+        self.assertEqual((new["spans"]["fields"],new["spans"]["cross_reads"]),(55296,48))
+        self.assertEqual((new["remote"]["edge"],new["fixedRemote"]["edge"]),(256,128))
+        self.assertFalse(any(new[k]["errors"] for k in ("remote","fixedRemote","local","surface","spans")))
+        self.assertEqual((new["status"],new["review"]["status"]),("HOLD","open"))
+        self.assertIn(new["review"]["issue"],new["issues"])
+        def keys(rows):
+            return {(r["case"],r["shape"],int(r["cpus"]),r["reference"]) for r in rows}
+        self.assertEqual(len(keys(new["layout"])),432)
+        forced = keys(r for r in new["layout"] if r["reference"].startswith("rc-"))
+        self.assertEqual(len(forced),144)
+        required = forced | keys(r for r in new["layout"] if slower(r))
+        previous = keys(r for r in old["layout"] if "repeat" in r)
+        repeats = [r for r in new["layout"] if "repeat" in r]
+        self.assertEqual(keys(repeats),required | previous)
+        self.assertEqual(len([r for r in repeats if "extra_a_run" in r]),48)
+        for ref,group in [("rc-direct","screen"),("rc-skv","grid")]:
+            extra = [r for r in repeats if r["reference"]==ref and "extra_a_run" in r]
+            self.assertEqual(len(extra),24)
+            paired = [r for r in extra if r["extra_a_result"]==r["extra_b_result"]=="loss"]
+            self.assertEqual(len(paired),new[group]["both"])
+        reported = keys(r for r in build.table(new["folder"],"ledger") if r["regression"]=="True")
+        self.assertEqual(reported,keys(r for r in repeats if r["reference"].startswith("rc-") and (
+                         r["repeat_result"]=="loss" or r.get("extra_a_result")==r.get("extra_b_result")=="loss")))
+        self.assertEqual(len(reported),new["lossesSummary"]["regressions"])
+        self.assertEqual(keys(new["targets"]["rows"]),keys(r for r in build.table(old["folder"],"ledger")
+                                                         if r["regression"]=="True"))
+        for data,count,rank in [(new["gate"],6,22),(new["targets"],8,21)]:
+            self.assertEqual((len(data["rows"]),data["n"],data["rank"]),(count,63,rank))
+            for r in data["rows"]:
+                self.assertEqual(len(set(w["run"] for w in r["workers"])),3)
+                vals = sorted(s["ratio"] for s in r["samples"])
+                self.assertEqual(len(vals),63)
+                self.assertEqual([vals[rank-1],vals[31],vals[-rank]],[r["lower"],r["ratio"],r["upper"]])
+                self.assertEqual(sum(v<20/21 for v in vals),r["over"])
+                self.assertEqual(r["cleared"],r["lower"]>20/21 and all(w["ratio"]>20/21 for w in r["workers"]))
+                self.assertEqual({q["first"] for q in r["samples"]},{r["method"],r["reference"]})
+
+    def test_brussels_recheck(self):
+        new = self.data["subset"]
         prior = self.data["previous"]
         self.assertEqual(new["sha"][:7],"516d5cc")
         self.assertEqual(new["parent"],prior["parent"])

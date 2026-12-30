@@ -1,0 +1,118 @@
+{
+  "artifacts": [],
+  "conclusion": "success",
+  "created_at": "2026-12-30T17:11:29Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "c05d7e13dafbcf45ad77c3d0623ee7c0b4d16c20",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52799582796",
+  "id": 52799582796,
+  "jobs": [
+    {
+      "completed_at": "2026-12-30T17:11:56Z",
+      "conclusion": "success",
+      "id": 163433334139,
+      "name": "study-review (1)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 1, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:33Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:11:56Z",
+      "conclusion": "success",
+      "id": 163433334661,
+      "name": "study-review (6)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 6, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:33Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:11:55Z",
+      "conclusion": "success",
+      "id": 163433334662,
+      "name": "study-review (4)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 4, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:33Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:11:55Z",
+      "conclusion": "success",
+      "id": 163433334835,
+      "name": "study-review (0)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 0, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:33Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:12:08Z",
+      "conclusion": "success",
+      "id": 163433334836,
+      "name": "study-review (3)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 3, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:34Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:11:59Z",
+      "conclusion": "success",
+      "id": 163433334880,
+      "name": "study-review (2)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 2, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:33Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:12:05Z",
+      "conclusion": "success",
+      "id": 163433334999,
+      "name": "study-review (5)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 5, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:34Z"
+    },
+    {
+      "completed_at": "2026-12-30T17:11:57Z",
+      "conclusion": "success",
+      "id": 163433335275,
+      "name": "study-review (7)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"8a91b079d5c5652b2430c2292e8ede65ce8dfb0c\", \"driver\": \"ce0ed87ecbac77ba1ce612e8ea912763a195a653\", \"pages\": 349, \"part\": 7, \"parts\": 8, \"receipt\": \"eb7276007a9a6e02f6160a57ea915182c024d055fd17e362fcd28ce638990fa4\", \"records\": 0, \"sha256\": \"72f5ab1155ea4e52f97df6786cb56f715b5581160c86e615360c1e8ae0a6ae01\", \"source\": 52794840585, \"study\": \"fresh-belgium\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T17:11:33Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "updated_at": "2026-12-30T17:12:09Z"
+}

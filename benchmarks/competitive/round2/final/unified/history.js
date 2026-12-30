@@ -153,7 +153,12 @@ function checks() {
       <div class="decision">${badge(v)} <h2>${v.status==="GO"?"Release checks passed":"Release on hold"}</h2></div>
       <p>${v.layout ? releaseNote(v) : v.note} ${v.rows?"Winning speed tests cannot override a wrong answer.":""}</p>
       ${v.layout ? repeatSummary(v) : ""}
-      ${v.local ? `<p>On a cache hit a Rust callback can finish before a late write is detected.
+      ${v.review?.status==="open" ? `<p><strong>Why the hold?</strong> The numerical tests passed. In two Rust reducers,
+        a pointer can advance too far after the final read. The tests cannot prove the extra space exists.
+        ${external(root+"/pull/20#issuecomment-"+v.review.comment,"See the source review")}</p>` : ""}
+      ${v.local ? `<p>${v.local.current.late_cache ?
+        "On a cache hit a Rust callback can finish before a late write is detected." :
+        "All eight writes during Rust callbacks were detected before the call returned, including cache hits."}
         Always verify the source after the scan. The tested Python and Node calls blocked every changed result.
         ${source(folderFor(v)+"CHECKS.md","Read the mutation checks")}</p>` : ""}
       ${!v.rows ? `<dl>${checks.map(([name,result])=>`<div><dt>${name}</dt><dd>${result}</dd></div>`).join("")}</dl>
@@ -166,7 +171,7 @@ function checks() {
     </div>${guide()}`;
 }
 
-// Both release studies use c49fa75. Show within-worker changes and their intervals only.
+// All release studies use c49fa75. Show within-worker changes and their intervals only.
 function releaseHistory() {
   const field=(k,options,label)=>labelSelect(k,options,label,
     options.some(([id])=>id===params.get(k)) ? params.get(k) : options[0][0]);
@@ -178,37 +183,38 @@ function releaseHistory() {
         Left of zero is faster. A confirmed loss lies entirely past the +5% mark.
         Select a build to open its measurements.</p>
       <div class="layoutFilters chartFilters">
-        ${field("sample",[["initial","SKV · first pass"],["fresh","SKV · shared repeats"],["direct","Direct · first pass"]],"Study")}
+        ${field("sample",[["initial","SKV · first pass"],["fresh","SKV · main repeats"],["direct","Direct · first pass"],["directFresh","Direct · main repeats"]],"Study")}
         ${field("raster",[["","All rasters"],...Object.entries(rasterNames)],"Workload")}
         ${field("cores",[["","Both budgets"],["1","1 CPU"],["4","4 CPUs"]],"Budget")}
       </div>
       <div id="chartBody" aria-live="polite"></div>
-      <div class="refs">${link("See the three-worker Brussels decision"+icon("arrow"),
+      <div class="refs">${link("Inspect the three-worker checks"+icon("arrow"),
          route("results",{view:"stores"},latest))}</div>
     </div>`;
 }
 function paintHistory() {
   const val=k=>$("f-"+k).value;
   const sample=val("sample"), raster=val("raster"), cores=val("cores");
-  const fresh=sample==="fresh";
-  const ref=sample==="direct"?"rc-direct":"rc-skv";
-  const versions=[db.previous,db.release];
+  const fresh=sample==="fresh" || sample==="directFresh";
+  const ref=sample.startsWith("direct")?"rc-direct":"rc-skv";
+  const versions=[db.previous,db.subset,db.release];
   const matches=r=>r.reference===ref && (!cores || +cores===r.cpus) && (!raster || raster===r.case);
-  const partner=r=>db.release.layout.find(k=>matches(k) && k.case===r.case && k.cpus===r.cpus && k.shape===r.shape);
-  const rows=db.previous.layout.filter(matches).map(r=>[r,partner(r)])
-    .filter(group=>!fresh || group.every(r=>r.repeat!=null))
-    .sort(([a],[b])=>a.case.localeCompare(b.case) || a.cpus-b.cpus);
+  const rows=db.release.layout.filter(matches).sort((a,b)=>a.case.localeCompare(b.case) || a.cpus-b.cpus);
   const value=r=>({
     mid:fresh?r.repeat:r.change_pct,
     lo:100*(1/(fresh?r.repeat_high:r.upper)-1),
     hi:100*(1/(fresh?r.repeat_low:r.lower)-1),
     result:fresh?r.repeat_result:r.result
   });
-  const ends=rows.flatMap(pair=>pair.flatMap(r=>[value(r).lo,value(r).hi]));
+  const group=r=>versions.map(v=>v.layout.find(k=>matches(k) && k.case===r.case && k.cpus===r.cpus && k.shape===r.shape));
+  const measured=r=>!fresh || r.repeat!=null;
+  const ends=rows.flatMap(r=>group(r).filter(measured).flatMap(t=>[value(t).lo,value(t).hi]));
   const limit=Math.max(10,Math.ceil(Math.max(0,...ends.map(Math.abs))/5)*5);
   const position=n=>50+50*n/limit;
   function plot(r,i) {
-    const id=short(versions[i].sha), v=value(r);
+    const id=short(versions[i].sha);
+    if (!measured(r)) return `<div class="timeMark missing">${hash(id)}<span>No main repeat</span></div>`;
+    const v=value(r);
     const interval=signedPct(v.lo)+" to "+signedPct(v.hi);
     const href=route("results",{view:"layout",raster:r.case,bands:r.shape,cores:r.cpus,ref},id);
     const label=`${rasterNames[r.case]} · ${r.shape} · ${r.cpus} CPU · ${id} · ${signedPct(v.mid)} · ${interval} · ${verdicts[v.result]}`;
@@ -222,13 +228,13 @@ function paintHistory() {
     </a>`;
   }
   $("chartBody").innerHTML=`<p><strong>${rows.length} shared settings</strong> · ${fresh?
-    "Only settings repeated on both builds appear. Each estimate uses 21 process pairs.":
+    "Each repeat uses 21 process pairs. Extra workers appear in the detailed results.":
     "Each estimate uses 61 paired rounds."} The builds ran on different workers.</p>
     ${rows.length?`<div class="chartLegend"><span>−${limit}%</span><span>0%</span><span>+${limit}%</span></div>
-      <div class="chartRows">${rows.map(([a,b])=>`<div class="chartRow">
+      <div class="chartRows">${rows.map(a=>`<div class="chartRow">
         <strong>${rasterNames[a.case]}<small>${a.shape} · ${a.cpus} CPU${a.cpus===1?"":"s"}</small></strong>
-        <div>${plot(a,0)}${plot(b,1)}</div></div>`).join("")}</div>`:
-      "<p>No settings were repeated on both builds for this filter.</p>"}`;
+        <div>${group(a).map(plot).join("")}</div></div>`).join("")}</div>`:
+      "<p>No settings match this filter.</p>"}`;
   const url=route("evolution",{mode:"release",sample,raster,cores});
   if(location.hash!==url) history.replaceState(null,"",url);
 }

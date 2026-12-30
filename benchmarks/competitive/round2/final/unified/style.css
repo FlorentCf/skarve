@@ -66,6 +66,8 @@ main { padding:31px 0 34px; min-height:65vh }
 .pageTitle { margin-bottom:11px }
 .help { gap:7px; color:var(--soft) }
 .release { gap:12px; color:var(--soft); font-size:.95rem; margin-bottom:24px; flex-wrap:wrap }
+.release > span:not(.badge) { min-width:0; flex:1 1 380px }
+.layoutLoss { text-decoration:underline; text-underline-offset:3px; font-weight:600 }
 .release code { color:var(--ink); margin-right:6px; font-size:.9rem }
 .release .action { margin-left:3px }
 .badge,.tag { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; font-size:.8rem;
@@ -540,6 +542,7 @@ th,td { text-align:left }
 .costGrid thead th { position:sticky; top:0; z-index:1; background:var(--wash); color:var(--soft) }
 .costGrid tbody tr:hover { background:#f7fbfa }
 .costGrid small { display:block; font-size:.82rem; font-weight:400; color:var(--soft) }
+.costGrid .warningTime { color:#8a5000; font-weight:600 }
 .costGrid .downside { color:var(--red); font-weight:600 }
 .costGrid .upside { color:var(--good); font-weight:600 }
 .costGrid summary { color:var(--link); cursor:pointer }
@@ -667,3 +670,11 @@ th,td { text-align:left }
   .launchScale { font-size:.69rem }
   .launchBars button::before { width:68%; left:16% }
 }
+
+.viewStarts { display:block; font-weight:600; color:var(--link); text-align:left; line-height:1.55 }
+.viewStarts:hover,.viewStarts[aria-pressed=true] { text-decoration:underline; text-underline-offset:3px }
+#storePanel tr:has(.viewStarts[aria-pressed=true]) { background:var(--wash) }
+#launchPanel { scroll-margin-top:18px }
+#storePanel:has(.viewStarts) .launchControls .field { width:min(100%,360px) }
+.timeMark.missing span { grid-column:2/-1; font-size:.8rem }
+.timeMark.missing code { color:var(--soft) }

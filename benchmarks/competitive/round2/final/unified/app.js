@@ -22,9 +22,11 @@ const files = [
   ["v0.6.0 check", "round2/final/v060/README.md", "round2/final/v060/METHODS.md", null,
     "Release check against c49fa75 · Rwanda admin, 72 layout settings and remote reads."],
   ["Brussels recheck", "round2/final/v060/subset/README.md", "round2/final/v060/subset/METHODS.md", null,
-    "Brussels store checks against c49fa75."]
+    "Brussels store checks against c49fa75."],
+  ["Nine targets", "round2/final/v060/subset/retest/README.md", "round2/final/v060/subset/retest/METHODS.md",
+    "round2/final/v060/subset/retest/LOSSES.md", "Nine performance targets against c49fa75."]
 ];
-const versions = [...db.versions, last, db.previous, db.release].map((item, index) => {
+const versions = [...db.versions, last, db.previous, db.subset, db.release].map((item, index) => {
   const [name, report, methods, losses, note] = files[index];
   return {...item, id:short(item.sha), name, report, methods, losses, note,
     status:item.status || "HOLD"};
@@ -253,7 +255,7 @@ function evolutionChart(active) {
         ${icon("next",15)}`, route("overview",{},v.id), "trendRow" + (active.id === v.id ? " current" : ""));
     }).join("")}
     ${versions.filter(v=>!v.rows).map(v=>link(
-      `${hash(v.id)}<span>${v.gate?"Brussels recheck":v.layout?"Admin, layouts and HTTP":"Admin spot check only"}</span>${icon("next",15)}`,
+      `${hash(v.id)}<span>${v.targets?"Nine release targets":v.gate?"Brussels recheck":v.layout?"Admin, layouts and HTTP":"Admin spot check only"}</span>${icon("next",15)}`,
       route("results",{},v.id),"trendRow finalRow" + (active.id===v.id?" current":""))).join("")}</div>
   </section>`;
 }
@@ -361,6 +363,7 @@ $("version").addEventListener("change", e => {
   if (tab==="results" && selected.layout && builds.get(id).layout) {
     Object.assign(keep,Object.fromEntries(params));
     delete keep.v;
+    delete keep.target;
     if (keep.view==="stores" && !builds.get(id).gate) {
       Object.assign(keep,{view:"layout",ref:"rc-skv",raster:"brussels_20_stores"});
     }

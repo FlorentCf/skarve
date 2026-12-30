@@ -4,9 +4,11 @@
 
 Save the HTML and open it in a browser. Start with the latest verification, select a build or open **Evolution** to follow the same matchups over time.
 
-- **Latest check** · [HOLD for v0.6.0](round2/final/v060/subset/README.md) on `516d5cc`. Correctness passed. Three of the four Brussels checks cleared. The last band on one CPU remains unresolved. [Eight other settings](round2/final/v060/subset/LOSSES.md) were over 5% slower than `c49fa75`, six Direct and two SKV.
+- **Latest check** · [HOLD for v0.6.0](round2/final/v060/subset/retest/README.md) on `8a91b07`. All 20 executable checks and the [nine performance targets](round2/final/v060/subset/retest/TARGETS.md) passed. A [Rust pointer issue](round2/final/v060/subset/retest/CHECKS.md#remaining-source-question) remains in this build. One [matching-layout check](round2/final/v060/subset/retest/STABILITY_RESULTS.md) failed on the first worker and passed on all three repeats.
 - **Latest full comparison** · `23155a0` won all 302 eligible matchups against other tools. Direct and existing SKV account for 248. Setup plus four calls accounts for 54.
 - **Red results** · Earlier builds lost some matchups. The latest full study also found slowdowns when charging for conversion or timing later calls alone. SKV lost to Direct on boxes with one CPU. Select a count to see what the test timed.
+
+**Nine targets `8a91b07` · [HOLD](round2/final/v060/subset/retest/README.md)** · [Correctness](round2/final/v060/subset/retest/CHECKS.md) · [Layouts](round2/final/v060/subset/retest/LAYOUTS.md) · [All losses](round2/final/v060/subset/retest/LOSSES.md) · [Repeat workers](round2/final/v060/subset/retest/DIRECT_RESULTS.md) · [HTTP](round2/final/v060/subset/retest/REMOTE.md) · [Public jobs](round2/final/v060/subset/retest/RUNS.md) · [Reproduce](round2/final/v060/subset/retest/METHODS.md)
 
 **Brussels recheck `516d5cc` · [HOLD](round2/final/v060/subset/README.md)** · [Correctness](round2/final/v060/subset/CHECKS.md) · [Layouts](round2/final/v060/subset/LAYOUTS.md) · [All losses](round2/final/v060/subset/LOSSES.md) · [Direct repeats](round2/final/v060/subset/DIRECT_RESULTS.md) · [HTTP](round2/final/v060/subset/REMOTE.md) · [Public jobs](round2/final/v060/subset/RUNS.md) · [Reproduce](round2/final/v060/subset/METHODS.md)
 

@@ -10,6 +10,8 @@ import sys
 
 
 HERE = Path(__file__).resolve().parent
+EARLIER_LOSSES = HERE.parent
+PRIOR_SELECTION = 101
 BASE = "c49fa75d281e2b8d934fb5c1d5bd436eee02842f"
 BUILD = "8a91b079d5c5652b2430c2292e8ede65ce8dfb0c"
 SLOW, FAST = Fraction(20,21), Fraction(21,20)
@@ -94,7 +96,7 @@ def admin(folder):
 def initial(folder):
     rows = read(folder,"layouts")+read(folder,"direct")
     required = {identity(t) for t in read(HERE.parent,"signals")}
-    assert len(required)==101 and len(rows)==len(set(map(identity,rows)))==432
+    assert len(required)==PRIOR_SELECTION and len(rows)==len(set(map(identity,rows)))==432
     for panel in ("known","unseen","belgium"):
         data = clocks(raw("layout-"+panel)["trials"])
         assert len(data)==24*61
@@ -181,7 +183,7 @@ def recheck(folder):
                     main_losses.add(setting)
             workers[setting].append(samples)
     assert not tests and not starts and paired==(len(main)+108)*189
-    prior = {identity(t) for t in read(HERE.parent,"ledger") if t["regression"]=="True"}
+    prior = {identity(t) for t in read(EARLIER_LOSSES,"ledger") if t["regression"]=="True"}
     assert len(prior)==8 and set(map(identity,read(folder,"margins")))==prior
     cleared = 0
     for file,count in [("stores",4),("margins",8)]:
