@@ -1,0 +1,27 @@
+{
+  "artifacts": [],
+  "conclusion": "success",
+  "created_at": "2026-12-30T18:11:03Z",
+  "head_branch": "codex/competitive-evaluation",
+  "head_sha": "d452a6f96e4dc5ed5ef9cfbfc3e9898cfb7168b3",
+  "html_url": "https://github.com/FlorentCf/skarve/actions/runs/52810125945",
+  "id": 52810125945,
+  "jobs": [
+    {
+      "completed_at": "2026-12-30T18:11:23Z",
+      "conclusion": "success",
+      "id": 163469448999,
+      "name": "study-review (0)",
+      "notices": [
+        {
+          "message": "{\"candidate\": \"755a6a7d59b70385e6618553d69f1fdd4265665d\", \"driver\": \"d452a6f96e4dc5ed5ef9cfbfc3e9898cfb7168b3\", \"pages\": 6, \"part\": 0, \"parts\": 1, \"receipt\": \"e24f8c4a7e08b01dcef24a6697d770e6106c343df95460442aa2bbcdc794e7cf\", \"records\": 0, \"sha256\": \"fdb13d0fd1bca60794b49d7759d4038d44fc0627ce8b13eb83a78da456534751\", \"source\": 52808393802, \"study\": \"next-metadata\"}",
+          "title": "Locked study record"
+        }
+      ],
+      "started_at": "2026-12-30T18:11:08Z"
+    }
+  ],
+  "path": ".github/workflows/benchmark-sota.yml",
+  "run_attempt": 1,
+  "updated_at": "2026-12-30T18:11:24Z"
+}

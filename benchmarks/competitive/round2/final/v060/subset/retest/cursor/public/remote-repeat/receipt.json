@@ -1,0 +1,27 @@
+{
+  "attempt": 1,
+  "binaries": {
+    "libraster_engine.so": "30b936bceb849b9bf081b7ac4d2579798b296f59058c167e5c2ab3f54c23f936",
+    "skarve": "5c738aa5040d5be9201e9948520dead51a2d7e284cf1ada77969e9e4abc7f743"
+  },
+  "candidate": "755a6a7d59b70385e6618553d69f1fdd4265665d",
+  "cpu_ids": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+  "driver": "d452a6f96e4dc5ed5ef9cfbfc3e9898cfb7168b3",
+  "files": {},
+  "holdout": "be7e725cd126d1f83856e419af12f66af308aa7dd83b080e04f5181404b1050f",
+  "kernel": "7.0.0-1018-aws",
+  "probes": "3d9ea1be774a1cab62d6e670e1af7b63e2eee8c0fad1a9d1b949aa3110bd958b",
+  "programs": {},
+  "python": "3.12.16",
+  "registration": "5826c6afd2365e20a52894ab4240f5baefeb84c9738f4d74748b0209a8b99b70",
+  "run": 52808466144,
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "series": [],
+  "study": "remote-repeat"
+}
