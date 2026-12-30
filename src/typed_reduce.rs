@@ -2990,15 +2990,20 @@ fn reduce_u8_strided_spans_nomask<
             let last_off = (row * width + (end - 1)) * stride + band_off;
             assert!(last_off < samples.len() && first_off <= last_off);
             let n = end - start;
-            // SAFETY: `first_off..=last_off` is bounds-checked within `samples`.
-            let mut p = unsafe { base.add(first_off) };
+            // SAFETY: `first_off..=last_off` is bounds-checked within `samples`; pointers are only
+            // formed from `base.add(...)` at verified in-bounds offsets for actual reads.
+            let mut off = first_off;
             let mut i = 0usize;
             while i + 4 <= n {
-                let b0 = unsafe { *p };
-                let b1 = unsafe { *p.add(stride) };
-                let b2 = unsafe { *p.add(stride * 2) };
-                let b3 = unsafe { *p.add(stride * 3) };
-                p = unsafe { p.add(stride * 4) };
+                let (b0, b1, b2, b3) = unsafe {
+                    (
+                        *base.add(off),
+                        *base.add(off + stride),
+                        *base.add(off + stride * 2),
+                        *base.add(off + stride * 3),
+                    )
+                };
+                off = off.wrapping_add(stride * 4);
                 for b in [b0, b1, b2, b3] {
                     if b != nd {
                         if NEED_SUM {
@@ -3016,8 +3021,8 @@ fn reduce_u8_strided_spans_nomask<
                 i += 4;
             }
             while i < n {
-                let b = unsafe { *p };
-                p = unsafe { p.add(stride) };
+                let b = unsafe { *base.add(off) };
+                off = off.wrapping_add(stride);
                 if b != nd {
                     if NEED_SUM {
                         sum += b as u64;
@@ -3049,29 +3054,34 @@ fn reduce_u8_strided_spans_nomask<
             assert!(last_off < samples.len() && first_off <= last_off);
             let n = end - start;
             count += n;
-            // SAFETY: `first_off..=last_off` is bounds-checked within `samples`.
-            let mut p = unsafe { base.add(first_off) };
+            // SAFETY: `first_off..=last_off` is bounds-checked within `samples`; pointers are only
+            // formed from `base.add(...)` at verified in-bounds offsets for actual reads.
+            let mut off = first_off;
             let mut i = 0usize;
             while i + 4 <= n {
-                let b0 = unsafe { *p };
-                let b1 = unsafe { *p.add(stride) };
-                let b2 = unsafe { *p.add(stride * 2) };
-                let b3 = unsafe { *p.add(stride * 3) };
-                p = unsafe { p.add(stride * 4) };
+                let (b0, b1, b2, b3) = unsafe {
+                    (
+                        *base.add(off),
+                        *base.add(off + stride),
+                        *base.add(off + stride * 2),
+                        *base.add(off + stride * 3),
+                    )
+                };
+                off = off.wrapping_add(stride * 4);
                 if NEED_SUM {
                     sum += b0 as u64 + b1 as u64 + b2 as u64 + b3 as u64;
                 }
                 if NEED_MIN {
-                    min_v = min_v.min(b0.min(b1).min(b2.min(b3)));
+                    min_v = min_v.min(b0.min(b1).min(b2).min(b3));
                 }
                 if NEED_MAX {
-                    max_v = max_v.max(b0.max(b1).max(b2.max(b3)));
+                    max_v = max_v.max(b0.max(b1).max(b2).max(b3));
                 }
                 i += 4;
             }
             while i < n {
-                let b = unsafe { *p };
-                p = unsafe { p.add(stride) };
+                let b = unsafe { *base.add(off) };
+                off = off.wrapping_add(stride);
                 if NEED_SUM {
                     sum += b as u64;
                 }
@@ -3158,15 +3168,21 @@ unsafe fn reduce_f32_strided_spans_avx2_nomask<
             last_off.checked_add(4).is_some_and(|e| e <= samples.len()) && first_off <= last_off
         );
         let n = end - start;
-        let mut p = unsafe { base.add(first_off) };
+        // SAFETY: `first_off..=last_off + 3` is bounds-checked within `samples`; pointers are only
+        // formed from `base.add(...)` at verified in-bounds offsets for actual reads.
+        let mut off = first_off;
         let mut i = 0usize;
 
         while i + 4 <= n {
-            let v0 = unsafe { (p as *const f32).read_unaligned() };
-            let v1 = unsafe { (p.add(stride) as *const f32).read_unaligned() };
-            let v2 = unsafe { (p.add(stride * 2) as *const f32).read_unaligned() };
-            let v3 = unsafe { (p.add(stride * 3) as *const f32).read_unaligned() };
-            p = unsafe { p.add(stride * 4) };
+            let (v0, v1, v2, v3) = unsafe {
+                (
+                    (base.add(off) as *const f32).read_unaligned(),
+                    (base.add(off + stride) as *const f32).read_unaligned(),
+                    (base.add(off + stride * 2) as *const f32).read_unaligned(),
+                    (base.add(off + stride * 3) as *const f32).read_unaligned(),
+                )
+            };
+            off = off.wrapping_add(stride * 4);
             let f4 = _mm_set_ps(v3, v2, v1, v0);
             let abs_f4 = _mm_and_ps(f4, abs_mask_f4);
             let mut valid4 = _mm_cmp_ps::<_CMP_LT_OQ>(abs_f4, pos_inf_f4);
@@ -3221,8 +3237,8 @@ unsafe fn reduce_f32_strided_spans_avx2_nomask<
         }
 
         while i < n {
-            let v = unsafe { (p as *const f32).read_unaligned() };
-            p = unsafe { p.add(stride) };
+            let v = unsafe { (base.add(off) as *const f32).read_unaligned() };
+            off = off.wrapping_add(stride);
             if v.is_finite() && nodata != Some(v) {
                 let vf = v as f64;
                 if NEED_SUM {
@@ -3324,7 +3340,7 @@ fn reduce_f32_strided_spans_portable_nomask<
                 samples[off + 2],
                 samples[off + 3],
             ]);
-            off += stride;
+            off = off.wrapping_add(stride);
             if v.is_finite() && nodata != Some(v) {
                 let lane = k & 3;
                 let vf = v as f64;
@@ -4616,32 +4632,78 @@ mod tests {
     fn strided_u8_and_f32_span_reducers_match_reference_exactly() {
         let cancel = AtomicBool::new(false);
         let (width, height) = (37, 19);
-        let spans = vec![
-            Span {
-                row: 0,
-                start: 1,
-                end: 1,
-            }, // empty
-            Span {
-                row: 0,
-                start: 0,
-                end: 3,
-            }, // < 4 tail only
-            Span {
-                row: 2,
-                start: 1,
-                end: 35,
-            }, // multi-chunk + tail
-            Span {
-                row: 7,
-                start: 4,
-                end: 20,
-            }, // exact multiple of 4
-            Span {
-                row: 11,
-                start: 0,
-                end: 36,
-            },
+        let span_cases: &[(&str, usize, usize, Vec<Span>)] = &[
+            (
+                "interior_offset",
+                1,
+                1,
+                vec![
+                    Span {
+                        row: 0,
+                        start: 1,
+                        end: 1,
+                    }, // empty
+                    Span {
+                        row: 0,
+                        start: 0,
+                        end: 3,
+                    }, // < 4 tail only
+                    Span {
+                        row: 2,
+                        start: 1,
+                        end: 35,
+                    }, // multi-chunk + tail
+                    Span {
+                        row: 7,
+                        start: 4,
+                        end: 20,
+                    }, // exact multiple of 4
+                    Span {
+                        row: 11,
+                        start: 0,
+                        end: 36,
+                    },
+                ],
+            ),
+            (
+                "last_row_four_sample_group_to_end",
+                0,
+                0,
+                vec![
+                    Span {
+                        row: height - 1,
+                        start: width - 4,
+                        end: width,
+                    },
+                    Span {
+                        row: height - 1,
+                        start: width - 8,
+                        end: width,
+                    },
+                ],
+            ),
+            (
+                "last_row_scalar_tail_to_end",
+                0,
+                0,
+                vec![
+                    Span {
+                        row: height - 1,
+                        start: width - 1,
+                        end: width,
+                    },
+                    Span {
+                        row: height - 1,
+                        start: width - 3,
+                        end: width,
+                    },
+                    Span {
+                        row: height - 1,
+                        start: width - 7,
+                        end: width,
+                    },
+                ],
+            ),
         ];
         let stat_sets: &[&[&str]] = &[
             &["count"],
@@ -4654,7 +4716,7 @@ mod tests {
             &["sum", "count", "mean", "min", "max"],
         ];
 
-        // 5-band pixel-interleaved u8 (like byte.tif), both with and without nodata.
+        // 5-band tightly allocated pixel-interleaved u8 (like byte.tif), with and without nodata.
         let mut u8_buf = vec![0u8; width * height * 5];
         for r in 0..height {
             for c in 0..width {
@@ -4665,65 +4727,71 @@ mod tests {
                 }
             }
         }
-        for band in [0usize, 2, 4] {
-            for nodata in [None, Some(0.0)] {
-                let view = TypedBandView {
-                    samples_le: &u8_buf,
-                    mask: None,
-                    width,
-                    height,
-                    scalar_type: RawScalarType::Byte,
-                    pixel_stride_bytes: 5,
-                    band_offset_bytes: band,
-                    nodata,
-                    scale: 1.0,
-                    offset: 0.0,
-                };
-                let (mut ref_sum, mut ref_count, mut ref_min, mut ref_max) =
-                    (0u64, 0usize, f64::INFINITY, f64::NEG_INFINITY);
-                for s in &spans {
-                    for col in s.start..s.end {
-                        let (v, ok) = view.sample_normalized(s.row + 1, col + 1);
-                        if ok {
-                            ref_sum += v as u64;
-                            ref_count += 1;
-                            ref_min = ref_min.min(v);
-                            ref_max = ref_max.max(v);
+        for &(case_name, row_off, col_off, ref spans) in span_cases {
+            for band in 0..5 {
+                for nodata in [None, Some(0.0)] {
+                    let view = TypedBandView {
+                        samples_le: &u8_buf,
+                        mask: None,
+                        width,
+                        height,
+                        scalar_type: RawScalarType::Byte,
+                        pixel_stride_bytes: 5,
+                        band_offset_bytes: band,
+                        nodata,
+                        scale: 1.0,
+                        offset: 0.0,
+                    };
+                    let (mut ref_sum, mut ref_count, mut ref_min, mut ref_max) =
+                        (0u64, 0usize, f64::INFINITY, f64::NEG_INFINITY);
+                    for s in spans {
+                        for col in s.start..s.end {
+                            let (v, ok) = view.sample_normalized(s.row + row_off, col + col_off);
+                            if ok {
+                                ref_sum += v as u64;
+                                ref_count += 1;
+                                ref_min = ref_min.min(v);
+                                ref_max = ref_max.max(v);
+                            }
                         }
                     }
-                }
-                for &stats in stat_sets {
-                    let recipe = Recipe::new(&Options {
-                        statistics: Some(stats.iter().map(|s| (*s).to_string()).collect()),
-                        ..Options::default()
-                    });
-                    let mut acc = Acc::new(&recipe);
-                    reduce_typed_tile_into_offset(
-                        &mut acc,
-                        &view,
-                        &spans,
-                        &[],
-                        1,
-                        1,
-                        None,
-                        &cancel,
-                    )
-                    .unwrap();
-                    assert_eq!(acc.count, ref_count, "u8 b={band} nd={nodata:?} {stats:?}");
-                    if recipe.sum {
-                        assert_eq!(acc.sum.value(), ref_sum as f64);
-                    }
-                    if recipe.min && ref_count > 0 {
-                        assert_eq!(acc.min, ref_min);
-                    }
-                    if recipe.max && ref_count > 0 {
-                        assert_eq!(acc.max, ref_max);
+                    for &stats in stat_sets {
+                        let recipe = Recipe::new(&Options {
+                            statistics: Some(stats.iter().map(|s| (*s).to_string()).collect()),
+                            ..Options::default()
+                        });
+                        let mut acc = Acc::new(&recipe);
+                        reduce_typed_tile_into_offset(
+                            &mut acc,
+                            &view,
+                            spans,
+                            &[],
+                            row_off,
+                            col_off,
+                            None,
+                            &cancel,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            acc.count, ref_count,
+                            "u8 {case_name} b={band} nd={nodata:?} {stats:?}"
+                        );
+                        if recipe.sum {
+                            assert_eq!(acc.sum.value(), ref_sum as f64);
+                        }
+                        if recipe.min && ref_count > 0 {
+                            assert_eq!(acc.min, ref_min);
+                        }
+                        if recipe.max && ref_count > 0 {
+                            assert_eq!(acc.max, ref_max);
+                        }
                     }
                 }
             }
         }
 
-        // 7-band pixel-interleaved f32 (like noise.tif), including NaN, +Inf, -Inf, and nodata.
+        // 7-band tightly allocated pixel-interleaved f32 (like noise.tif), including NaN, +/-Inf,
+        // and nodata across every band including the last band on the final pixel.
         let mut f32_buf = vec![0u8; width * height * 7 * 4];
         for r in 0..height {
             for c in 0..width {
@@ -4740,87 +4808,94 @@ mod tests {
                 }
             }
         }
-        for band in [0usize, 3, 6] {
-            for nodata in [None, Some(-65536.0)] {
-                let view = TypedBandView {
-                    samples_le: &f32_buf,
-                    mask: None,
-                    width,
-                    height,
-                    scalar_type: RawScalarType::Float32,
-                    pixel_stride_bytes: 7 * 4,
-                    band_offset_bytes: band * 4,
-                    nodata,
-                    scale: 1.0,
-                    offset: 0.0,
-                };
-                let (mut ref_sum, mut ref_count, mut ref_min, mut ref_max) =
-                    (Sum::default(), 0usize, f64::INFINITY, f64::NEG_INFINITY);
-                for s in &spans {
-                    for col in s.start..s.end {
-                        let (v, ok) = view.sample_normalized(s.row + 1, col + 1);
-                        if ok {
-                            ref_sum.add(v);
-                            ref_count += 1;
-                            ref_min = ref_min.min(v);
-                            ref_max = ref_max.max(v);
+        for &(case_name, row_off, col_off, ref spans) in span_cases {
+            for band in 0..7 {
+                for nodata in [None, Some(-65536.0)] {
+                    let view = TypedBandView {
+                        samples_le: &f32_buf,
+                        mask: None,
+                        width,
+                        height,
+                        scalar_type: RawScalarType::Float32,
+                        pixel_stride_bytes: 7 * 4,
+                        band_offset_bytes: band * 4,
+                        nodata,
+                        scale: 1.0,
+                        offset: 0.0,
+                    };
+                    let (mut ref_sum, mut ref_count, mut ref_min, mut ref_max) =
+                        (Sum::default(), 0usize, f64::INFINITY, f64::NEG_INFINITY);
+                    for s in spans {
+                        for col in s.start..s.end {
+                            let (v, ok) = view.sample_normalized(s.row + row_off, col + col_off);
+                            if ok {
+                                ref_sum.add(v);
+                                ref_count += 1;
+                                ref_min = ref_min.min(v);
+                                ref_max = ref_max.max(v);
+                            }
                         }
                     }
-                }
-                for &stats in stat_sets {
-                    let recipe = Recipe::new(&Options {
-                        statistics: Some(stats.iter().map(|s| (*s).to_string()).collect()),
-                        ..Options::default()
-                    });
-                    let mut acc = Acc::new(&recipe);
-                    reduce_typed_tile_into_offset(
-                        &mut acc,
-                        &view,
-                        &spans,
-                        &[],
-                        1,
-                        1,
-                        None,
+                    for &stats in stat_sets {
+                        let recipe = Recipe::new(&Options {
+                            statistics: Some(stats.iter().map(|s| (*s).to_string()).collect()),
+                            ..Options::default()
+                        });
+                        let mut acc = Acc::new(&recipe);
+                        reduce_typed_tile_into_offset(
+                            &mut acc,
+                            &view,
+                            spans,
+                            &[],
+                            row_off,
+                            col_off,
+                            None,
+                            &cancel,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            acc.count, ref_count,
+                            "f32 {case_name} b={band} nd={nodata:?} {stats:?}"
+                        );
+                        if recipe.sum {
+                            let denom = ref_sum.value().abs().max(1.0);
+                            assert!(
+                                (acc.sum.value() - ref_sum.value()).abs() <= denom * 1e-13,
+                                "f32 {case_name} sum mismatch: got {} ref {}",
+                                acc.sum.value(),
+                                ref_sum.value()
+                            );
+                        }
+                        if recipe.min && ref_count > 0 {
+                            assert_eq!(acc.min, ref_min);
+                        }
+                        if recipe.max && ref_count > 0 {
+                            assert_eq!(acc.max, ref_max);
+                        }
+                    }
+                    // Also test portable strided f32 directly on x86_64 so both implementations stay verified.
+                    let port = reduce_f32_strided_spans_portable_nomask::<true, true, true>(
+                        view.samples_le,
+                        view.width,
+                        view.pixel_stride_bytes,
+                        view.band_offset_bytes,
+                        spans,
+                        row_off,
+                        col_off,
+                        exact_f32_nodata(nodata),
                         &cancel,
                     )
                     .unwrap();
-                    assert_eq!(acc.count, ref_count, "f32 b={band} nd={nodata:?} {stats:?}");
-                    if recipe.sum {
-                        let denom = ref_sum.value().abs().max(1.0);
-                        assert!(
-                            (acc.sum.value() - ref_sum.value()).abs() <= denom * 1e-13,
-                            "f32 sum mismatch: got {} ref {}",
-                            acc.sum.value(),
-                            ref_sum.value()
-                        );
-                    }
-                    if recipe.min && ref_count > 0 {
-                        assert_eq!(acc.min, ref_min);
-                    }
-                    if recipe.max && ref_count > 0 {
-                        assert_eq!(acc.max, ref_max);
+                    assert_eq!(port.count, ref_count);
+                    assert!(
+                        (port.sum.value() - ref_sum.value()).abs()
+                            <= ref_sum.value().abs().max(1.0) * 1e-13
+                    );
+                    if ref_count > 0 {
+                        assert_eq!(port.min, ref_min);
+                        assert_eq!(port.max, ref_max);
                     }
                 }
-                // Also test portable strided f32 directly on x86_64 so both implementations stay verified.
-                let port = reduce_f32_strided_spans_portable_nomask::<true, true, true>(
-                    view.samples_le,
-                    view.width,
-                    view.pixel_stride_bytes,
-                    view.band_offset_bytes,
-                    &spans,
-                    1,
-                    1,
-                    exact_f32_nodata(nodata),
-                    &cancel,
-                )
-                .unwrap();
-                assert_eq!(port.count, ref_count);
-                assert!(
-                    (port.sum.value() - ref_sum.value()).abs()
-                        <= ref_sum.value().abs().max(1.0) * 1e-13
-                );
-                assert_eq!(port.min, ref_min);
-                assert_eq!(port.max, ref_max);
             }
         }
     }
