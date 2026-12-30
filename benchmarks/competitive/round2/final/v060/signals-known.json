@@ -1,0 +1,23 @@
+[
+  {
+    "case": "weather",
+    "shape": "last",
+    "cpus": 4,
+    "method": "default",
+    "reference": "rc-skv"
+  },
+  {
+    "case": "landsat",
+    "shape": "all",
+    "cpus": 1,
+    "method": "default",
+    "reference": "auto"
+  },
+  {
+    "case": "stack",
+    "shape": "last",
+    "cpus": 1,
+    "method": "default",
+    "reference": "auto"
+  }
+]
