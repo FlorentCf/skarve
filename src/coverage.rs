@@ -543,7 +543,17 @@ pub fn compile_with_budget(
     );
     let (poly, vertices) = geometry(input, grid, cancel)?;
     compile_validated(
-        grid, input, &poly, vertices, strategy, cancel, max_bytes, None, true, begin,
+        grid,
+        Some(input),
+        None,
+        &poly,
+        vertices,
+        strategy,
+        cancel,
+        max_bytes,
+        None,
+        true,
+        begin,
     )
 }
 pub(crate) fn compile_for_batch(
@@ -562,7 +572,58 @@ pub(crate) fn compile_for_batch(
     );
     let (poly, vertices) = geometry(input, grid, cancel)?;
     compile_validated(
-        grid, input, &poly, vertices, "scanline", cancel, max_bytes, None, false, begin,
+        grid,
+        Some(input),
+        None,
+        &poly,
+        vertices,
+        "scanline",
+        cancel,
+        max_bytes,
+        None,
+        false,
+        begin,
+    )
+}
+
+/// Compile raw 2D WKB bytes directly into a batch coverage plan without
+/// intermediate GeoJSON `Value` or hex string allocation.
+pub(crate) fn compile_for_batch_wkb(
+    grid: &Grid,
+    wkb: &[u8],
+    src_crs: &str,
+    reproject: bool,
+    cancel: &AtomicBool,
+    max_bytes: usize,
+) -> Result<Plan> {
+    let begin = Instant::now();
+    check_cancel(cancel)?;
+    grid.validate_planar()?;
+    let (poly, vertices) =
+        crate::geometry::parse_wkb_bytes_to_grid(wkb, src_crs, grid, reproject, cancel)?;
+    ensure!(
+        poly.0.iter().map(|p| p.interiors().len()).sum::<usize>() <= 128,
+        "total hole-count budget exceeded"
+    );
+    if poly.0.len() == 1 && poly.0[0].interiors().is_empty() {
+        validate_single_ring(poly.0[0].exterior(), cancel)?;
+    } else if !poly.0.is_empty()
+        && let Err(error) = poly.check_validation()
+    {
+        bail!("invalid polygon or overlapping components: {error}");
+    }
+    compile_validated(
+        grid,
+        None,
+        Some((wkb, src_crs, reproject)),
+        &poly,
+        vertices,
+        "scanline",
+        cancel,
+        max_bytes,
+        None,
+        false,
+        begin,
     )
 }
 
@@ -807,7 +868,8 @@ pub(crate) fn compile_window(
 ) -> Result<Vec<Cell>> {
     let plan = compile_validated(
         grid,
-        input,
+        Some(input),
+        None,
         poly,
         vertices,
         "scanline",
@@ -834,7 +896,8 @@ pub(crate) fn compile_window(
 #[allow(clippy::too_many_arguments)]
 fn compile_validated(
     grid: &Grid,
-    input: &Value,
+    input: Option<&Value>,
+    wkb_fallback: Option<(&[u8], &str, bool)>,
     poly: &MultiPolygon<f64>,
     vertices: usize,
     strategy: &str,
@@ -851,8 +914,10 @@ fn compile_validated(
         let mut hash = blake3::Hasher::new();
         hash.update(gid.as_bytes());
         hash.update(b"native_grid_planar:v1");
-        if window.is_none() {
-            serde_json::to_writer(HasherWrite(&mut hash), input)?;
+        if window.is_none()
+            && let Some(val) = input
+        {
+            serde_json::to_writer(HasherWrite(&mut hash), val)?;
         }
         (gid, hash.finalize().to_hex().to_string())
     } else {
@@ -931,8 +996,21 @@ fn compile_validated(
             lo.saturating_sub(1).max(w[1]),
             (hi + 1).min(w[3]),
         ];
+        let owned_fallback;
+        let precise_input: &Value = if let Some(val) = input {
+            val
+        } else if let Some((wkb, src_crs, reproject)) = wkb_fallback {
+            let gj = crate::geometry::wkb_bytes_to_geojson(wkb, cancel)?;
+            owned_fallback =
+                crate::geometry::prepare_geometry(&gj, src_crs, &grid.crs, reproject, cancel)?
+                    .0
+                    .into_owned();
+            &owned_fallback
+        } else {
+            bail!("missing geometry payload for exact rational small-support fallback");
+        };
         let (cells, selected, area) =
-            crate::precise::coverage(grid, input, bounds, vertices, max_bytes, cancel)?;
+            crate::precise::coverage(grid, precise_input, bounds, vertices, max_bytes, cancel)?;
         plan.intersecting = cells.len();
         plan.cells = cells;
         plan.selected = selected;

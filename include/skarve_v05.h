@@ -104,6 +104,22 @@ char *re_cleave_arrow_wkb(
     struct ArrowSchema *out_schema
 );
 
+char *re_inspect_geoparquet(const char *location);
+
+char *re_cleave_geoparquet(
+    struct Handle *handle,
+    const char *job_json,
+    struct ArrowArray *out_array,
+    struct ArrowSchema *out_schema
+);
+
+char *re_query_geoparquet(
+    struct Handle *handle,
+    const char *query_json,
+    struct ArrowArray *out_array,
+    struct ArrowSchema *out_schema
+);
+
 #ifdef __cplusplus
 }
 #endif

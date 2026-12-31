@@ -10,6 +10,7 @@ Skarve is a standalone, embeddable raster query engine written in Rust with nati
 - **Optional lossless SKV snapshots (`compile`) with order-statistic pruning** — multi-core SIMD compilation into a self-contained file with hierarchical tile summaries (`sum`, `support`, `mean`, `min`, `max`, `count`). Interior tiles are skipped in $O(1)$ — including spatial-interval order-statistic pruning on unweighted `median` & `quantiles`.
 - **1,000,000-zone shared-scan batching (`cleave`) & zero-copy Apache Arrow ABI** — aggregate up to 1M polygons across multi-band or multi-date stacks in physical-tile-grouped passes and export directly to PyArrow / Polars / Pandas (`cleave_arrow`, `cleave_dataframe`, `cleave_columns`) or Arrow C Data Interface structs (`re_cleave_arrow`).
 - **Ergonomic geometries & explicit CRS safety** — accepts GeoJSON, Shapely/GeoPandas, GeoArrow WKB, or direct zero-DOM 2D WKB (`hex`, `base64`, or raw bytes); fails closed on CRS mismatch by default and supports explicit opt-in polygon reprojection (`reproject=True`, powered by GDAL/PROJ or pure-Rust Krüger 6th-order WGS84 ↔ UTM / WebMercator in zero-GDAL builds).
+- **Optional native GeoParquet 2.0 & 1.x engine (`--features geoparquet` / `SKARVE_GEOPARQUET=1`)** — directly reads local or remote HTTP-range GeoParquet 2.0 (native Parquet `GEOMETRY` + `GeospatialStatistics`, with or without `geo` metadata) and 1.x (`covering.bbox`), with strong `ETag`/`If-Match` coalesced range reads, row-group + Parquet Page Index bbox pruning, budget-aware bounded streaming with `TileCache` reuse, spec-conformant GeoParquet 2.0 / Arrow / Polars / GeoPandas outputs (`skarve cleave RASTER ZONES.parquet`, `skarve.cleave(...)`), and standalone raster-independent spatial vector extraction (`skarve query-geoparquet`, `skarve.query_geoparquet(...)`).
 
 ---
 
@@ -166,7 +167,8 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 | **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`raster_engine.h`)](include/raster_engine.h) |
 | **Core Features** | [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
 | **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
-| **Runnable Examples** | [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
+| **GeoParquet 2.0** | [Audit](docs/geoparquet-audit.md) · [Architecture](docs/geoparquet-architecture.md) · [Benchmarks](docs/geoparquet-benchmarks.md) · [Examples](docs/geoparquet-examples.md) |
+| **Runnable Examples** | [`examples/geoparquet_workflow.py`](examples/geoparquet_workflow.py) · [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
 
 ---
 

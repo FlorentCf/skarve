@@ -22,20 +22,22 @@ Prerequisites on the installing machine:
 ## Installing published packages
 
 ```sh
-# Python + `skarve` CLI
+# Python + `skarve` CLI (prefix SKARVE_GEOPARQUET=1 to enable GeoParquet 2.0/1.x;
+# prefix SKARVE_PURE_RUST=1 to build without GDAL/PROJ)
 python3 -m venv skarve-env
 skarve-env/bin/python -m pip install skarve-engine==0.5.0
 skarve-env/bin/skarve --version
 
-# Node.js / TypeScript (do NOT pass --ignore-scripts; install.mjs compiles the native core)
+# Node.js / TypeScript (do NOT pass --ignore-scripts; install.mjs compiles the native core;
+# set SKARVE_GEOPARQUET=1 to include GeoParquet 2.0/1.x support)
 npm install @skarve/engine@0.5.0
 
-# Rust CLI
-cargo install skarve --version 0.5.0 --locked
+# Rust CLI (add --features geoparquet for GeoParquet 2.0/1.x; add --no-default-features for zero-GDAL)
+cargo install skarve --version 0.5.0 --locked --features geoparquet
 raster-engine --version
 ```
 
-Rust library consumers add `skarve = "0.5.0"` to `Cargo.toml`.
+Rust library consumers add `skarve = "0.5.0"` (or `skarve = { version = "0.5.0", features = ["geoparquet"] }`) to `Cargo.toml`. Prebuilt zero-GDAL wheels and standalone CLI archives produced by `scripts/package_wheel.py` (`.github/workflows/build-wheels.yml`) enable `--features geoparquet` by default with 100% permissive licenses and zero GDAL/PROJ/GEOS/GPL/LGPL linkage (pass `--no-geoparquet` for minimal core-only wheels).
 
 ## Testing local candidate archives
 

@@ -158,15 +158,29 @@ def inspect_dynamic_links(binary: Path) -> list[str]:
     return linked
 
 
-def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
+def host_target_triple() -> str | None:
+    rustc = shutil.which("rustc") or str(Path.home() / ".cargo/bin/rustc")
+    try:
+        out = run_capture([rustc, "-vV"])
+    except Exception:
+        return None
+    for line in out.splitlines():
+        if line.startswith("host:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def collect_verified_rust_notices(notices_dest: Path, *, geoparquet: bool = True) -> list[dict]:
     """Verify `--no-default-features` Cargo graph against third_party/DEPENDENCIES.json and copy notices."""
     notices_dest.mkdir(parents=True, exist_ok=True)
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
-    meta = json.loads(
-        run_capture(
-            [cargo, "metadata", "--locked", "--no-default-features", "--format-version=1"]
-        )
-    )
+    meta_cmd = [cargo, "metadata", "--locked", "--no-default-features", "--format-version=1"]
+    triple = host_target_triple()
+    if triple:
+        meta_cmd.extend(["--filter-platform", triple])
+    if geoparquet:
+        meta_cmd.extend(["--features", "geoparquet"])
+    meta = json.loads(run_capture(meta_cmd))
     reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))
     approved = {
         (p["ecosystem"], p["name"], p["version"]): p for p in reviewed["packages"]
@@ -231,13 +245,21 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
                 }
             )
         else:
-            # Target-specific OS crates on macOS/Windows (not in Linux x86_64 DEPENDENCIES.json)
-            # Copy license files directly from the Cargo vendor/registry manifest directory.
+            # Target-specific OS crates (e.g. windows-sys on Windows, core-foundation on macOS):
+            # copy license/notice files directly from the Cargo registry manifest directory.
             manifest_dir = Path(pkg["manifest_path"]).parent
             copied_notices = []
-            for candidate in sorted(manifest_dir.glob("LICENSE*")) + sorted(manifest_dir.glob("COPYING*")):
+            candidates = (
+                sorted(manifest_dir.glob("LICENSE*"))
+                + sorted(manifest_dir.glob("COPYING*"))
+                + sorted(manifest_dir.glob("NOTICE*"))
+            )
+            if name == "zstd-sys" and (manifest_dir / "zstd" / "LICENSE").is_file():
+                candidates.append(manifest_dir / "zstd" / "LICENSE")
+            for candidate in candidates:
                 if candidate.is_file():
-                    dst = notices_dest / "rust" / f"{name}-{version}" / candidate.name
+                    rel_name = candidate.relative_to(manifest_dir).as_posix().replace("/", "_")
+                    dst = notices_dest / "rust" / f"{name}-{version}" / rel_name
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(candidate, dst)
                     copied_notices.append(
@@ -269,6 +291,12 @@ def main() -> None:
         action="store_true",
         help="Skip building the prebuilt Node.js tarball",
     )
+    parser.add_argument(
+        "--geoparquet",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Include GeoParquet 2.0/1.x engine (--features geoparquet; default enabled; pass --no-geoparquet for minimal core)",
+    )
     args = parser.parse_args()
 
     output = args.output_dir.resolve()
@@ -295,20 +323,18 @@ def main() -> None:
         remap = f"--remap-path-prefix={ROOT}=skarve"
         env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {remap}".strip()
 
-        subprocess.run(
-            [
-                cargo,
-                "build",
-                "--locked",
-                "--release",
-                "--no-default-features",
-                "-j",
-                env["CARGO_BUILD_JOBS"],
-            ],
-            cwd=ROOT,
-            env=env,
-            check=True,
-        )
+        build_cmd = [
+            cargo,
+            "build",
+            "--locked",
+            "--release",
+            "--no-default-features",
+            "-j",
+            env["CARGO_BUILD_JOBS"],
+        ]
+        if args.geoparquet:
+            build_cmd.extend(["--features", "geoparquet"])
+        subprocess.run(build_cmd, cwd=ROOT, env=env, check=True)
 
         built_lib = cargo_target / "release" / lib_name
         built_bin = cargo_target / "release" / built_bin_name
@@ -323,11 +349,11 @@ def main() -> None:
             raise RuntimeError(f"Unexpected CLI --version output: {ver_out}")
 
         notices_staging = work / "notices"
-        rust_notices = collect_verified_rust_notices(notices_staging)
+        rust_notices = collect_verified_rust_notices(notices_staging, geoparquet=args.geoparquet)
         notice_manifest = {
             "schema": "skarve_pure_rust_binary_notices_v1",
             "version": version,
-            "features": [],
+            "features": ["geoparquet"] if args.geoparquet else [],
             "gdal_linked": False,
             "libdeflate_linked": False,
             "gpl_lgpl_dependencies": 0,
@@ -469,6 +495,7 @@ def main() -> None:
         "schema": "skarve_prebuilt_artifacts_v1",
         "version": version,
         "platform": sysconfig.get_platform(),
+        "features": ["geoparquet"] if args.geoparquet else [],
         "gdal_linked": False,
         "libdeflate_linked": False,
         "gpl_lgpl_dependencies": 0,

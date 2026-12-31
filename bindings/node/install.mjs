@@ -27,6 +27,7 @@ const sourceNames = existsSync(sourceParent)
 if (sourceNames.length !== 1) throw new Error('Skarve source package is incomplete: missing Rust crate');
 const source = join(sourceParent, sourceNames[0]);
 const pureRust = ['1', 'true', 'TRUE', 'yes', 'YES'].includes(process.env.SKARVE_PURE_RUST ?? '');
+const geoparquet = ['1', 'true', 'TRUE', 'yes', 'YES'].includes(process.env.SKARVE_GEOPARQUET ?? '');
 const env = {
   ...process.env,
   PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH ?? ''}`,
@@ -59,6 +60,7 @@ try {
   env.RUSTFLAGS = `${env.RUSTFLAGS ?? ''} --remap-path-prefix=${source}=skarve`.trim();
   const cargoArgs = ['build', '--locked', '--release', '--lib', '-j', env.CARGO_BUILD_JOBS];
   if (pureRust) cargoArgs.push('--no-default-features');
+  if (geoparquet) cargoArgs.push('--features', 'geoparquet');
   const result = spawnSync('cargo', cargoArgs,
     { cwd: source, env, stdio: 'inherit', shell: process.platform === 'win32' });
   if (result.status !== 0) throw new Error(`Skarve Rust build failed (exit ${result.status ?? 'signal'}). Check Rust and GDAL 3.8+ development packages.`);

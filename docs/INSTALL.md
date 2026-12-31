@@ -7,12 +7,12 @@ Skarve **0.5.0** builds and runs on **Linux, macOS, and Windows** either in **10
 - **Rust (`skarve` crate / `raster_engine` library + `raster-engine` CLI)**: Rust edition 2024
 - **C ABI**: [`include/skarve_v05.h`](../include/skarve_v05.h), [`include/skarve_bulk.h`](../include/skarve_bulk.h), [`include/skarve_source_buffer.h`](../include/skarve_source_buffer.h)
 
-> **Source-built & prebuilt options**: Published registry source packages on PyPI, npm, and crates.io compile the locked Rust core locally (`SKARVE_PURE_RUST=1` compiles without GDAL/PROJ; default mode links system GDAL 3.8+). Zero-C-dependency prebuilt wheels, Node prebuilts, and standalone CLI archives can also be built directly via `python3 scripts/package_wheel.py --output-dir dist/prebuilt` (or `.github/workflows/build-wheels.yml`). See [registry package details](REGISTRY_PACKAGES.md) and [external runtime licenses](RUNTIME_LICENSES.md).
+> **Source-built & prebuilt options**: Published registry source packages on PyPI, npm, and crates.io compile the locked Rust core locally (`SKARVE_PURE_RUST=1` compiles without GDAL/PROJ; `SKARVE_GEOPARQUET=1` enables the optional GeoParquet 2.0/1.x and standalone `query_geoparquet` engine; default source mode links system GDAL 3.8+ without pulling Arrow/Parquet). Zero-GDAL prebuilt wheels, Node prebuilts, and standalone CLI archives built via `python3 scripts/package_wheel.py --output-dir dist/prebuilt` (or `.github/workflows/build-wheels.yml`) include GeoParquet 2.0 by default with zero GPL/LGPL or external GDAL/PROJ/GEOS linkage (pass `--no-geoparquet` for minimal core-only builds). See [registry package details](REGISTRY_PACKAGES.md) and [external runtime licenses](RUNTIME_LICENSES.md).
 
 ## 1. Install system prerequisites
 
 ### Pure-Rust zero-C-dependency mode (no GDAL required)
-If your workloads use GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, virtual Mosaics, in-memory arrays, and WGS84 / WebMercator / UTM Zones 1–60 N/S reprojection, you only need [Rust (`rustup`)](https://rustup.rs/) — set `SKARVE_PURE_RUST=1` when installing Python/Node from source or pass `--no-default-features` to Cargo.
+If your workloads use GeoTIFF/BigTIFF/COG, Zarr v2/v3, SKV, virtual Mosaics, in-memory arrays, GeoParquet 2.0/1.x (`--features geoparquet` / `SKARVE_GEOPARQUET=1`), and WGS84 / WebMercator / UTM Zones 1–60 N/S reprojection, you do not need GDAL or PROJ — set `SKARVE_PURE_RUST=1` (plus `SKARVE_GEOPARQUET=1` for GeoParquet) when installing Python/Node from source, or pass `--no-default-features --features geoparquet` to Cargo. (Compiling `--features geoparquet` from source requires a standard C compiler for bundled static `libzstd`, with zero external dynamic libraries.)
 
 ### Linux (Ubuntu / Debian, with optional GDAL 3.8+ fallback)
 ```sh

@@ -104,6 +104,9 @@ export class RasterEngine {
   carvePartial(geometry:Geometry,options?:Omit<MeasureOptions,'backend'|'strategy'> & {source?:string;spec?:SourceSpec|string;metrics?:Statistic[];shard_window?:[number,number,number,number]}):Promise<Record<string,unknown>>;
   mergePartials(partials:Record<string,unknown>[],options?:CallOptions):Promise<MeasureResult>;
   cleaveColumns(job:CleaveJob,options?:CallOptions):Promise<CleaveColumnsResult>;
+  inspectGeoParquet(location:string):Promise<Record<string,unknown>>;
+  cleaveGeoParquet(job:Record<string,unknown>,options?:CallOptions):Promise<Record<string,unknown>>;
+  queryGeoParquet(query:Record<string,unknown>,options?:CallOptions):Promise<Record<string,unknown>>;
   readWindowSource(source:string,request:ReadWindowRequest,options?:{signal?:AbortSignal}):Promise<RawWindowResult>;
   sumSelectedSource(source:string,request:OrderedSourceRequest,options:OrderedSourceOptions):Promise<OrderedSourceResult>;
   sumSelected(profile:ServingProfile,request:OrderedSourceRequest,options:OrderedProfileOptions):Promise<OrderedProfileResult>;

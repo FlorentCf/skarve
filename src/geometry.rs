@@ -284,10 +284,11 @@ impl<'a> WkbCursor<'a> {
         Ok(rings)
     }
 
-    fn read_polygon_grid(
+    fn read_polygon_grid_reproj(
         &mut self,
         le: bool,
         grid: &crate::model::Grid,
+        reprojector: Option<&Reprojector<'_>>,
         cancel: &AtomicBool,
     ) -> Result<Option<geo::Polygon<f64>>> {
         use geo::{Coord, LineString, Polygon};
@@ -332,34 +333,88 @@ impl<'a> WkbCursor<'a> {
             let mut coords = Vec::with_capacity(point_count);
             let mut max_dlon = 0.0_f64;
             let mut prev_wx: Option<f64> = None;
-            for i in 0..point_count {
-                if i % 1024 == 0 {
-                    check_cancel(cancel)?;
-                }
-                let x = self.read_f64(le)?;
-                let y = self.read_f64(le)?;
-                ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
-                if is_4326 {
-                    ensure!(
-                        (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
-                        "geographic polar/longitude bounds unsupported"
-                    );
-                    if let Some(px0) = prev_wx {
-                        max_dlon = max_dlon.max((x - px0).abs());
+            if let Some(reproj) = reprojector {
+                let mut xs = Vec::with_capacity(point_count);
+                let mut ys = Vec::with_capacity(point_count);
+                for i in 0..point_count {
+                    if i % 1024 == 0 {
+                        check_cancel(cancel)?;
                     }
-                    prev_wx = Some(x);
+                    let x = self.read_f64(le)?;
+                    let y = self.read_f64(le)?;
+                    ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
+                    xs.push(x);
+                    ys.push(y);
                 }
-                let (px, py) = grid.world_to_pixel(x, y);
                 ensure!(
-                    px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
-                    "coordinate precision budget exceeded"
+                    xs.first() == xs.last() && ys.first() == ys.last(),
+                    "rings must be explicitly closed"
                 );
-                coords.push(Coord { x: px, y: py });
+                let unique = xs.len() - 1;
+                let mut offset = 0;
+                while offset < unique {
+                    check_cancel(cancel)?;
+                    let end = (offset + TRANSFORM_CHUNK).min(unique);
+                    transform_coords_chunk(reproj, &mut xs[offset..end], &mut ys[offset..end])?;
+                    offset = end;
+                }
+                if !xs.is_empty() {
+                    let last = xs.len() - 1;
+                    xs[last] = xs[0];
+                    ys[last] = ys[0];
+                }
+                for (&x, &y) in xs.iter().zip(ys.iter()) {
+                    ensure!(
+                        x.is_finite() && y.is_finite(),
+                        "reprojected coordinate is nonfinite"
+                    );
+                    if is_4326 {
+                        ensure!(
+                            (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
+                            "geographic polar/longitude bounds unsupported"
+                        );
+                        if let Some(px0) = prev_wx {
+                            max_dlon = max_dlon.max((x - px0).abs());
+                        }
+                        prev_wx = Some(x);
+                    }
+                    let (px, py) = grid.world_to_pixel(x, y);
+                    ensure!(
+                        px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
+                        "coordinate precision budget exceeded"
+                    );
+                    coords.push(Coord { x: px, y: py });
+                }
+            } else {
+                for i in 0..point_count {
+                    if i % 1024 == 0 {
+                        check_cancel(cancel)?;
+                    }
+                    let x = self.read_f64(le)?;
+                    let y = self.read_f64(le)?;
+                    ensure!(x.is_finite() && y.is_finite(), "nonfinite coordinate");
+                    if is_4326 {
+                        ensure!(
+                            (-180.0..=180.0).contains(&x) && (-85.0..=85.0).contains(&y),
+                            "geographic polar/longitude bounds unsupported"
+                        );
+                        if let Some(px0) = prev_wx {
+                            max_dlon = max_dlon.max((x - px0).abs());
+                        }
+                        prev_wx = Some(x);
+                    }
+                    let (px, py) = grid.world_to_pixel(x, y);
+                    ensure!(
+                        px.is_finite() && py.is_finite() && px.abs() <= 1e9 && py.abs() <= 1e9,
+                        "coordinate precision budget exceeded"
+                    );
+                    coords.push(Coord { x: px, y: py });
+                }
+                ensure!(
+                    coords.first() == coords.last(),
+                    "rings must be explicitly closed"
+                );
             }
-            ensure!(
-                coords.first() == coords.last(),
-                "rings must be explicitly closed"
-            );
             if is_4326 {
                 ensure!(max_dlon <= 180., "antimeridian edge unsupported");
             }
@@ -376,27 +431,31 @@ impl<'a> WkbCursor<'a> {
     }
 }
 
-/// Fast zero-DOM direct parser from a `{"type": "WKB", "hex"|"base64": ...}` object
-/// straight into grid-space `MultiPolygon<f64>`, bypassing intermediate GeoJSON `Value` trees.
-pub(crate) fn try_parse_wkb_to_grid(
-    input: &Value,
+/// Fast zero-DOM direct parser from raw 2D ISO WKB / EWKB bytes straight into
+/// grid-space `MultiPolygon<f64>`, bypassing intermediate GeoJSON `Value` trees.
+/// When `src_crs != grid.crs` and `reproject == true`, coordinates are transformed
+/// in-place without allocating JSON arrays.
+pub(crate) fn parse_wkb_bytes_to_grid(
+    bytes: &[u8],
+    src_crs: &str,
     grid: &crate::model::Grid,
+    reproject: bool,
     cancel: &AtomicBool,
-) -> Result<Option<(geo::MultiPolygon<f64>, usize)>> {
-    let Some(bytes) = decode_wkb_object(input, cancel)? else {
-        return Ok(None);
-    };
+) -> Result<(geo::MultiPolygon<f64>, usize)> {
     check_cancel(cancel)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_WKB_BYTES,
         "WKB payload must be 1..=16 MiB"
     );
-    let mut cursor = WkbCursor::new(&bytes);
+    let reprojector = build_reprojector_if_needed(src_crs, &grid.crs, reproject)?;
+    let mut cursor = WkbCursor::new(bytes);
     let (le, geom_type) = cursor.read_header()?;
     let mut polys = Vec::new();
     match geom_type {
         WKB_POLYGON => {
-            if let Some(p) = cursor.read_polygon_grid(le, grid, cancel)? {
+            if let Some(p) =
+                cursor.read_polygon_grid_reproj(le, grid, reprojector.as_ref(), cancel)?
+            {
                 polys.push(p);
             }
         }
@@ -414,7 +473,9 @@ pub(crate) fn try_parse_wkb_to_grid(
                     part_type == WKB_POLYGON,
                     "WKB MultiPolygon elements must be 2D Polygons"
                 );
-                if let Some(p) = cursor.read_polygon_grid(part_le, grid, cancel)? {
+                if let Some(p) =
+                    cursor.read_polygon_grid_reproj(part_le, grid, reprojector.as_ref(), cancel)?
+                {
                     polys.push(p);
                 }
             }
@@ -425,7 +486,22 @@ pub(crate) fn try_parse_wkb_to_grid(
         cursor.pos == cursor.bytes.len(),
         "unexpected trailing bytes in WKB payload"
     );
-    Ok(Some((geo::MultiPolygon(polys), cursor.vertices)))
+    Ok((geo::MultiPolygon(polys), cursor.vertices))
+}
+
+/// Fast zero-DOM direct parser from a `{"type": "WKB", "hex"|"base64": ...}` object
+/// straight into grid-space `MultiPolygon<f64>`, bypassing intermediate GeoJSON `Value` trees.
+pub(crate) fn try_parse_wkb_to_grid(
+    input: &Value,
+    grid: &crate::model::Grid,
+    cancel: &AtomicBool,
+) -> Result<Option<(geo::MultiPolygon<f64>, usize)>> {
+    let Some(bytes) = decode_wkb_object(input, cancel)? else {
+        return Ok(None);
+    };
+    Ok(Some(parse_wkb_bytes_to_grid(
+        &bytes, &grid.crs, grid, false, cancel,
+    )?))
 }
 
 /// Parse 2D ISO WKB or PostGIS EWKB (`Polygon` or `MultiPolygon`) into GeoJSON.
@@ -486,6 +562,110 @@ enum Reprojector<'a> {
     Gdal(CoordTransform, std::marker::PhantomData<&'a str>),
 }
 
+fn transform_coords_chunk(
+    reprojector: &Reprojector<'_>,
+    xs: &mut [f64],
+    ys: &mut [f64],
+) -> Result<()> {
+    match reprojector {
+        #[cfg(not(feature = "gdal"))]
+        Reprojector::Native { src_crs, dst_crs } => {
+            crate::proj_native::transform_coords_in_place(src_crs, dst_crs, xs, ys)
+                .context("CRS coordinate reprojection failed")?;
+        }
+        #[cfg(feature = "gdal")]
+        Reprojector::Gdal(transform, _) => {
+            transform
+                .transform_coords(xs, ys, &mut [])
+                .context("CRS coordinate reprojection failed")?;
+        }
+    }
+    Ok(())
+}
+
+fn build_reprojector_if_needed<'a>(
+    src_crs: &'a str,
+    dst_crs: &'a str,
+    reproject: bool,
+) -> Result<Option<Reprojector<'a>>> {
+    if src_crs == dst_crs {
+        return Ok(None);
+    }
+    ensure!(
+        reproject,
+        "query CRS must exactly match source CRS; reprojection is not implicit (pass reproject=true to explicitly reproject)"
+    );
+    ensure!(
+        !src_crs.trim().is_empty() && !dst_crs.trim().is_empty(),
+        "explicit source and target CRS definitions are required for reprojection"
+    );
+    #[cfg(feature = "gdal")]
+    {
+        let mut src_sr = SpatialRef::from_definition(src_crs)
+            .with_context(|| format!("invalid query CRS for reprojection: {src_crs}"))?;
+        let mut dst_sr = SpatialRef::from_definition(dst_crs)
+            .with_context(|| format!("invalid source raster CRS for reprojection: {dst_crs}"))?;
+        src_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        dst_sr.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        if src_sr == dst_sr {
+            return Ok(None);
+        }
+        let transform = CoordTransform::new(&src_sr, &dst_sr).with_context(|| {
+            format!("cannot build coordinate transform from {src_crs} to {dst_crs}")
+        })?;
+        Ok(Some(Reprojector::Gdal(transform, std::marker::PhantomData)))
+    }
+    #[cfg(not(feature = "gdal"))]
+    {
+        match crate::proj_native::crs_equivalent(src_crs, dst_crs) {
+            Some(true) => Ok(None),
+            Some(false) => Ok(Some(Reprojector::Native { src_crs, dst_crs })),
+            None => bail!(
+                "CRS transformation requires the 'gdal' feature for CRS outside WGS84 / WebMercator / WGS84 UTM Zones 1-60 ({src_crs} -> {dst_crs})"
+            ),
+        }
+    }
+}
+
+/// Transform a slice of `(xs, ys)` coordinates in-place from `src_crs` to `dst_crs`.
+/// Used by conservative spatial extent projection (e.g., GeoParquet row-group pruning).
+#[cfg(feature = "geoparquet")]
+pub(crate) fn transform_points_in_place(
+    src_crs: &str,
+    dst_crs: &str,
+    xs: &mut [f64],
+    ys: &mut [f64],
+) -> Result<()> {
+    if let Some(reproj) = build_reprojector_if_needed(src_crs, dst_crs, true)? {
+        transform_coords_chunk(&reproj, xs, ys)?;
+    }
+    Ok(())
+}
+
+/// Check whether two CRS strings denote the same CRS (using GDAL when available,
+/// or native WGS84/WebMercator/UTM equivalence otherwise).
+#[cfg(feature = "geoparquet")]
+pub(crate) fn crs_equivalent(a: &str, b: &str) -> Option<bool> {
+    if a == b || a.eq_ignore_ascii_case(b) {
+        return Some(true);
+    }
+    if let Some(eq) = crate::proj_native::crs_equivalent(a, b) {
+        return Some(eq);
+    }
+    #[cfg(feature = "gdal")]
+    {
+        if let (Ok(mut sa), Ok(mut sb)) = (
+            SpatialRef::from_definition(a),
+            SpatialRef::from_definition(b),
+        ) {
+            sa.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+            sb.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+            return Some(sa == sb);
+        }
+    }
+    None
+}
+
 fn transform_ring(
     ring: &Value,
     reprojector: &Reprojector<'_>,
@@ -523,24 +703,7 @@ fn transform_ring(
     while offset < unique {
         check_cancel(cancel)?;
         let end = (offset + TRANSFORM_CHUNK).min(unique);
-        match reprojector {
-            #[cfg(not(feature = "gdal"))]
-            Reprojector::Native { src_crs, dst_crs } => {
-                crate::proj_native::transform_coords_in_place(
-                    src_crs,
-                    dst_crs,
-                    &mut xs[offset..end],
-                    &mut ys[offset..end],
-                )
-                .context("CRS coordinate reprojection failed")?;
-            }
-            #[cfg(feature = "gdal")]
-            Reprojector::Gdal(transform, _) => {
-                transform
-                    .transform_coords(&mut xs[offset..end], &mut ys[offset..end], &mut [])
-                    .context("CRS coordinate reprojection failed")?;
-            }
-        }
+        transform_coords_chunk(reprojector, &mut xs[offset..end], &mut ys[offset..end])?;
         offset = end;
     }
     if !xs.is_empty() {

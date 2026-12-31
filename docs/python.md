@@ -31,3 +31,31 @@ Advanced selected arrays use [bulk_reduce](TYPED_BUFFERS.md).
 Run [python_source.py](../examples/python_source.py) for the complete installed
 workflow. [API aliases](api.md) preserve `Engine`, `open_source`, `measure`,
 `prepare` and `batch_pages` under the `skarve` package.
+
+## GeoParquet 2.0 & Standalone Vector Extraction (`--features geoparquet`)
+
+When built with `--features geoparquet` (or installed from source with
+`SKARVE_GEOPARQUET=1`, optionally combined with `SKARVE_PURE_RUST=1`), call
+`skarve.cleave(...)` for raster zonal statistics or `skarve.query_geoparquet(...)`
+for standalone spatial vector extraction on local or remote HTTP(S) GeoParquet
+2.0 / 1.x datasets:
+
+```python
+import skarve
+
+batch = skarve.cleave(
+    raster="population.tif",
+    zones="zones.parquet",
+    id_column="municipality_id",
+    stats=["sum", "mean"],
+)
+
+gdf = skarve.query_geoparquet(
+    "buildings.parquet",
+    bbox=(4.36, 50.71, 4.41, 50.75),
+    columns=["id", "class", "height"],
+    return_type="geopandas",
+)
+```
+
+See [GeoParquet Examples](geoparquet-examples.md) and [`examples/geoparquet_workflow.py`](../examples/geoparquet_workflow.py).

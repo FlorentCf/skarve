@@ -37,11 +37,14 @@ jobs:
           node-version: '20'
       - name: Install Python wheel build dependencies (no GDAL installed)
         run: python -m pip install setuptools==84.0.0 wheel==0.48.0 numpy==2.5.3
-      - name: Run pure-Rust zero-GDAL unit tests
-        run: cargo test --locked --no-default-features --lib -j 2
-      - name: Build and verify pure-Rust wheel, Node prebuilt, and standalone CLI
+      - name: Run pure-Rust zero-GDAL unit & GeoParquet integration tests
+        run: |
+          cargo test --locked --no-default-features --lib -j 2
+          cargo test --locked --no-default-features --features geoparquet --lib geoparquet_io:: -j 2
+          cargo test --locked --no-default-features --features geoparquet --test geoparquet_integration -j 2
+      - name: Build and verify pure-Rust wheel, Node prebuilt, and standalone CLI (with GeoParquet 2.0)
         run: python scripts/package_wheel.py --output-dir dist/prebuilt
-      - name: Smoke test installed zero-GDAL wheel in an isolated virtual environment
+      - name: Smoke test installed zero-GDAL wheel (core + GeoParquet 2.0) in an isolated virtual environment
         shell: python
         run: |
           import glob, json, subprocess, sys, tempfile, venv
@@ -54,10 +57,18 @@ jobs:
               py = env_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
               subprocess.run([str(py), "-m", "pip", "install", "--no-deps", wheels[0]], check=True)
               code = (
-                  "from skarve import Skarve; "
-                  "sk = Skarve(); "
+                  "import skarve; "
+                  "sk = skarve.Skarve(); "
                   "st = sk.call({'op': 'stats'}); "
                   "sk.close(); "
+                  "gp_ok = False; "
+                  "\ntry:\n"
+                  "    skarve.inspect_geoparquet('__nonexistent__.parquet')\n"
+                  "except Exception as exc:\n"
+                  "    msg = str(exc)\n"
+                  "    assert 'built without' not in msg, f'GeoParquet missing from wheel: {msg}'\n"
+                  "    gp_ok = True\n"
+                  "assert gp_ok; "
                   "print('WHEEL_OK', st)"
               )
               out = subprocess.check_output([str(py), "-c", code], cwd=tmp, text=True)

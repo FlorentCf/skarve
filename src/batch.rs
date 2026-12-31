@@ -24,6 +24,10 @@ pub struct Zone {
     pub id: String,
     pub version: String,
     pub geometry: Value,
+    #[serde(skip)]
+    pub wkb: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub empty_geometry: bool,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +75,7 @@ pub enum WindowPolicy {
     Fixed,
     SourceLayout,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Budget {
     pub working_bytes: usize,
@@ -2309,19 +2313,42 @@ fn compile_one_zone(
     remaining_budget: usize,
     cancel: &AtomicBool,
 ) -> Result<(Vec<((usize, usize), Selection)>, ZoneMeasure, usize, usize)> {
-    let prepared = if spec.crs == grid.crs {
-        std::borrow::Cow::Borrowed(&zone.geometry)
-    } else {
-        crate::geometry::prepare_geometry(
-            &zone.geometry,
+    if zone.empty_geometry {
+        return Ok((
+            Vec::new(),
+            ZoneMeasure {
+                selected: 0.0,
+                area: 0.0,
+                intersecting: 0,
+            },
+            0,
+            0,
+        ));
+    }
+    let plan = if let Some(wkb) = &zone.wkb {
+        coverage::compile_for_batch_wkb(
+            grid,
+            wkb,
             &spec.crs,
-            &grid.crs,
             spec.reproject,
             cancel,
+            remaining_budget,
         )?
-        .0
+    } else {
+        let prepared = if spec.crs == grid.crs {
+            std::borrow::Cow::Borrowed(&zone.geometry)
+        } else {
+            crate::geometry::prepare_geometry(
+                &zone.geometry,
+                &spec.crs,
+                &grid.crs,
+                spec.reproject,
+                cancel,
+            )?
+            .0
+        };
+        coverage::compile_for_batch(grid, &prepared, &grid.crs, cancel, remaining_budget)?
     };
-    let plan = coverage::compile_for_batch(grid, &prepared, &grid.crs, cancel, remaining_budget)?;
     let temporary = plan.bytes();
     ensure!(
         temporary <= remaining_budget,

@@ -113,9 +113,11 @@ jobs:
           "GDAL_DRIVER_PATH=$gdalHome\lib\gdalplugins" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PROJ_DATA=$gdalHome\share\proj" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "$gdalHome\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: Build and verify core contracts
+      - name: Build and verify core + GeoParquet 2.0 contracts
         shell: bash
         run: |
           cargo build --locked --release -j 2
           cargo test --locked -j 2 --lib --test geometry_ergonomics --test remote_cold_start --test source_execution --test bulk_abi --test spherical
+          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --no-default-features --features geoparquet --lib geoparquet_io:: --target-dir target/no-gdal-geoparquet
+          SKARVE_LIBDEFLATE=0 cargo test --locked -j 2 --no-default-features --features geoparquet --test geoparquet_integration --target-dir target/no-gdal-geoparquet
           PYTHONPATH=bindings/python python -c "from skarve import Skarve; sk = Skarve(); print(sk.call({'op': 'stats'})); sk.close()"

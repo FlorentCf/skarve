@@ -26,6 +26,10 @@ pub mod exactextract;
 pub mod exactextract_job;
 pub mod expression;
 pub mod geometry;
+#[cfg(feature = "geoparquet")]
+pub mod geoparquet;
+#[cfg(feature = "geoparquet")]
+pub mod geoparquet_io;
 pub mod hierarchy;
 pub mod io;
 pub mod joint_plan;
@@ -51,6 +55,8 @@ pub mod stored_summary;
 pub mod streaming;
 pub mod tile_cache;
 pub(crate) mod typed_reduce;
+#[cfg(feature = "geoparquet")]
+pub mod vector_query;
 pub mod zarr_native;
 
 use std::{
@@ -241,6 +247,174 @@ pub unsafe extern "C" fn re_cleave_arrow_wkb(
             let rows = table.len();
             arrow_abi::export_table_to_arrow(table, out_array, out_schema)?;
             Ok(serde_json::json!({"rows": rows, "info": info}))
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Inspect a GeoParquet 2.0 / 1.x file's metadata, CRS, edge semantics, and
+/// spatial statistics. Returns a JSON envelope freed with `re_free_string`.
+///
+/// # Safety
+/// `location` must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_inspect_geoparquet(location: *const c_char) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            anyhow::ensure!(!location.is_null(), "null location pointer");
+            let loc = unsafe { CStr::from_ptr(location) }
+                .to_str()
+                .map_err(|_| anyhow::anyhow!("location is not valid UTF-8"))?;
+            #[cfg(feature = "geoparquet")]
+            {
+                let info = geoparquet::inspect_geoparquet(loc)?;
+                Ok(serde_json::to_value(info)?)
+            }
+            #[cfg(not(feature = "geoparquet"))]
+            {
+                let _ = loc;
+                anyhow::bail!("native library was built without the 'geoparquet' Cargo feature");
+            }
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Execute a direct GeoParquet 2.0 / 1.x zonal statistics job.
+/// When `out_array` and `out_schema` are non-null (and `job.output` is omitted),
+/// exports the resulting statistics table via Apache Arrow C Data Interface.
+/// Returns a JSON envelope containing `metrics` freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle; `job_json` must be valid NUL-terminated UTF-8;
+/// `out_array` and `out_schema` must both be null or both point to writable Arrow C structs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_cleave_geoparquet(
+    handle: *mut Handle,
+    job_json: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            anyhow::ensure!(
+                !handle.is_null() && !job_json.is_null(),
+                "null handle/job_json pointer"
+            );
+            anyhow::ensure!(
+                out_array.is_null() == out_schema.is_null(),
+                "out_array and out_schema must both be null or both be non-null"
+            );
+            #[cfg(feature = "geoparquet")]
+            {
+                let h = unsafe { &*handle };
+                let mut session = h
+                    .session
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+                h.cancel.store(false, Ordering::Relaxed);
+                let text = unsafe { CStr::from_ptr(job_json) }
+                    .to_str()
+                    .map_err(|_| anyhow::anyhow!("job_json is not valid UTF-8"))?;
+                let job: geoparquet::GeoParquetJob = serde_json::from_str(text)?;
+                let want_arrow = !out_array.is_null();
+                let res = geoparquet::cleave_geoparquet(&mut session, &job, want_arrow, &h.cancel)?;
+                if want_arrow {
+                    if let Some(table) = res.columnar {
+                        arrow_abi::export_table_to_arrow(table, out_array, out_schema)?;
+                    } else {
+                        geoparquet_io::export_batches_to_arrow(
+                            &res.schema,
+                            &res.batches,
+                            out_array,
+                            out_schema,
+                        )?;
+                    }
+                }
+                Ok(serde_json::json!({ "metrics": res.metrics }))
+            }
+            #[cfg(not(feature = "geoparquet"))]
+            {
+                anyhow::bail!("native library was built without the 'geoparquet' Cargo feature");
+            }
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
+    let envelope = match result {
+        Ok(v) => serde_json::json!({"ok": true, "result": v}),
+        Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    CString::new(envelope.to_string())
+        .expect("JSON contains no NUL")
+        .into_raw()
+}
+
+/// Execute a standalone GeoParquet 2.0 / 1.x spatial vector extraction query
+/// (independent of raster inputs). When `out_array` and `out_schema` are
+/// non-null (and `query.output` is omitted), exports the matching features via
+/// Apache Arrow C Data Interface preserving `geoarrow.wkb` extension metadata.
+/// Returns a JSON envelope containing `metrics` freed with `re_free_string`.
+///
+/// # Safety
+/// `handle` must be a live `re_new` handle; `query_json` must be valid
+/// NUL-terminated UTF-8; `out_array` and `out_schema` must both be null or both
+/// point to writable Arrow C structs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn re_query_geoparquet(
+    handle: *mut Handle,
+    query_json: *const c_char,
+    out_array: *mut arrow_abi::ArrowArray,
+    out_schema: *mut arrow_abi::ArrowSchema,
+) -> *mut c_char {
+    let result: anyhow::Result<serde_json::Value> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            anyhow::ensure!(
+                !handle.is_null() && !query_json.is_null(),
+                "null handle/query_json pointer"
+            );
+            anyhow::ensure!(
+                out_array.is_null() == out_schema.is_null(),
+                "out_array and out_schema must both be null or both be non-null"
+            );
+            #[cfg(feature = "geoparquet")]
+            {
+                let h = unsafe { &*handle };
+                let mut session = h
+                    .session
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("session busy or poisoned"))?;
+                h.cancel.store(false, Ordering::Relaxed);
+                let text = unsafe { CStr::from_ptr(query_json) }
+                    .to_str()
+                    .map_err(|_| anyhow::anyhow!("query_json is not valid UTF-8"))?;
+                let query: vector_query::VectorQuerySpec = serde_json::from_str(text)?;
+                let want_arrow = !out_array.is_null();
+                let res = vector_query::query_geoparquet(&mut session, &query, &h.cancel)?;
+                if want_arrow {
+                    geoparquet_io::export_batches_to_arrow(
+                        &res.schema,
+                        &res.batches,
+                        out_array,
+                        out_schema,
+                    )?;
+                }
+                Ok(serde_json::json!({ "metrics": res.metrics }))
+            }
+            #[cfg(not(feature = "geoparquet"))]
+            {
+                anyhow::bail!("native library was built without the 'geoparquet' Cargo feature");
+            }
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("native panic contained")));
     let envelope = match result {

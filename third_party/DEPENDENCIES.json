@@ -1,10 +1,10 @@
 {
   "schema": "skarve_dependency_inventory_v1",
   "target": "x86_64-unknown-linux-gnu",
-  "cargo_lock_sha256": "25f973dfbae83b73de8fe1cdaf5a31dc2511d319480e338c99b6c73d4b6747c6",
+  "cargo_lock_sha256": "b284ff0e67ad743e3e28e9560dc946591aec9a8892ae6b080f5c35613c97322c",
   "node_lock_sha256": "f14bca843ece69f9898191f8cb74f1c01313f76e808dc095cb6b804057534e1d",
   "graph_provenance": "Resolved locked third-party dependencies before project-name/version metadata overrides; packaging independently verifies each dependency name, version and license against the current source graph.",
-  "scope": "Pinned Cargo target-resolution superset, bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
+  "scope": "Pinned Cargo target-resolution superset (including optional geoparquet feature), bundled Node packages and optional C++ exactextract core; licenses remain distinct.",
   "packages": [
     {
       "ecosystem": "C++",
@@ -68,26 +68,58 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "adler2",
-      "version": "2.0.1",
-      "license_expression": "0BSD OR MIT OR Apache-2.0",
+      "name": "ahash",
+      "version": "0.8.17",
+      "license_expression": "MIT OR Apache-2.0",
       "scopes": [
-        "runtime"
+        "optional runtime"
       ],
       "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
-      "repository": "https://github.com/oyvindln/adler2",
+      "repository": "https://github.com/tkaitchuck/ahash",
       "notices": [
         {
-          "path": "third_party/notices/rust/adler2-2.0.1/LICENSE-0BSD",
-          "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+          "path": "third_party/notices/rust/ahash-0.8.17/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "path": "third_party/notices/rust/adler2-2.0.1/LICENSE-APACHE",
-          "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
-        },
+          "path": "third_party/notices/rust/ahash-0.8.17/LICENSE-MIT",
+          "sha256": "0444c6991eead6822f7b9102e654448d51624431119546492e8b231db42c48bb"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "alloc-no-stdlib",
+      "version": "3.0.0",
+      "license_expression": "BSD-3-Clause",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "notices": [
         {
-          "path": "third_party/notices/rust/adler2-2.0.1/LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+          "path": "third_party/notices/rust/alloc-no-stdlib-3.0.0/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "alloc-stdlib",
+      "version": "0.3.0",
+      "license_expression": "BSD-3-Clause",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/alloc-stdlib-0.3.0/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "source": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+          "recovery": "Exact .cargo_vcs_info.json revision; registry archive omitted license"
         }
       ]
     },
@@ -147,6 +179,174 @@
         {
           "path": "third_party/notices/rust/arrayvec-0.7.8/LICENSE-MIT",
           "sha256": "4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-array",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-array-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-array-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-bit-utils",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-bit-utils-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-bit-utils-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-buffer",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-buffer-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-buffer-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-cmp",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-cmp-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-cmp-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-data",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-data-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-data-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-ipc",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-ipc-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-ipc-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-schema",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-schema-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-schema-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "arrow-select",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/arrow-select-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/arrow-select-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
         }
       ]
     },
@@ -219,6 +419,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "base64",
+      "version": "0.23.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/marshallpierce/rust-base64",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/base64-0.23.1/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/base64-0.23.1/LICENSE-MIT",
+          "sha256": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "bitflags",
       "version": "2.13.2",
       "license_expression": "MIT OR Apache-2.0",
@@ -282,6 +503,44 @@
         {
           "path": "third_party/notices/rust/block-buffer-0.10.4/LICENSE-MIT",
           "sha256": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "brotli",
+      "version": "9.1.6",
+      "license_expression": "BSD-3-Clause AND MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dropbox/rust-brotli",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/brotli-9.1.6/LICENSE.BSD-3-Clause",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        },
+        {
+          "path": "third_party/notices/rust/brotli-9.1.6/LICENSE.MIT",
+          "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "brotli-decompressor",
+      "version": "6.4.2",
+      "license_expression": "BSD-3-Clause/MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dropbox/rust-brotli-decompressor",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/brotli-decompressor-6.4.2/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
         }
       ]
     },
@@ -423,6 +682,48 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "const-random",
+      "version": "0.1.20",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/tkaitchuck/constrandom",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/const-random-0.1.20/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/const-random-0.1.20/LICENSE-MIT",
+          "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "const-random-macro",
+      "version": "0.1.18",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/tkaitchuck/constrandom",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/const-random-macro-0.1.18/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/const-random-macro-0.1.18/LICENSE-MIT",
+          "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "constant_time_eq",
       "version": "0.4.2",
       "license_expression": "CC0-1.0 OR MIT-0 OR Apache-2.0",
@@ -490,27 +791,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "crc32fast",
-      "version": "1.5.2",
-      "license_expression": "MIT OR Apache-2.0",
-      "scopes": [
-        "runtime"
-      ],
-      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
-      "repository": "https://github.com/srijs/rust-crc32fast",
-      "notices": [
-        {
-          "path": "third_party/notices/rust/crc32fast-1.5.2/LICENSE-APACHE",
-          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
-        },
-        {
-          "path": "third_party/notices/rust/crc32fast-1.5.2/LICENSE-MIT",
-          "sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "crossbeam-deque",
       "version": "0.8.8",
       "license_expression": "MIT OR Apache-2.0",
@@ -569,6 +849,23 @@
         {
           "path": "third_party/notices/rust/crossbeam-utils-0.8.23/LICENSE-MIT",
           "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "crunchy",
+      "version": "0.2.4",
+      "license_expression": "MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/eira-fransham/crunchy",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/crunchy-0.2.4/LICENSE",
+          "sha256": "3eab77734a181b2a2e8418af9004f960f715f04aac4d76a26cf774f63a7b13d1"
         }
       ]
     },
@@ -658,6 +955,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "equivalent",
+      "version": "1.0.3",
+      "license_expression": "Apache-2.0 OR MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/indexmap-rs/equivalent",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/equivalent-1.0.3/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/equivalent-1.0.3/LICENSE-MIT",
+          "sha256": "7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "errno",
       "version": "0.3.14",
       "license_expression": "MIT OR Apache-2.0",
@@ -721,22 +1039,20 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "flate2",
-      "version": "1.1.10",
-      "license_expression": "MIT OR Apache-2.0",
+      "name": "flatbuffers",
+      "version": "26.12.11",
+      "license_expression": "Apache-2.0",
       "scopes": [
-        "runtime"
+        "optional runtime"
       ],
       "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
-      "repository": "https://github.com/rust-lang/flate2-rs",
+      "repository": "https://github.com/google/flatbuffers",
       "notices": [
         {
-          "path": "third_party/notices/rust/flate2-1.1.10/LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "path": "third_party/notices/rust/flate2-1.1.10/LICENSE-MIT",
-          "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+          "path": "third_party/notices/rust/flatbuffers-26.12.11/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "source": "https://raw.githubusercontent.com/google/flatbuffers/2dd7856f43061de02fae4f41470149fe108dd1b8/LICENSE",
+          "recovery": "Exact .cargo_vcs_info.json revision; registry archive omitted license"
         }
       ]
     },
@@ -1007,6 +1323,31 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "geo-traits",
+      "version": "0.3.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/georust/geo",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/geo-traits-0.3.0/LICENSE-MIT",
+          "sha256": "2f8267b247fd81e9555a2e196e119a5b341bcae21011cd93985c312f1312f727",
+          "source": "https://raw.githubusercontent.com/georust/geo/4516cec59e0cbd832ac7f0e00204758e6f8bd3e4/LICENSE-MIT",
+          "recovery": "Exact .cargo_vcs_info.json revision; registry archive omitted license"
+        },
+        {
+          "path": "third_party/notices/rust/geo-traits-0.3.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://raw.githubusercontent.com/georust/geo/4516cec59e0cbd832ac7f0e00204758e6f8bd3e4/LICENSE-APACHE",
+          "recovery": "Exact .cargo_vcs_info.json revision; registry archive omitted license"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "geo-types",
       "version": "0.7.20",
       "license_expression": "MIT OR Apache-2.0",
@@ -1088,6 +1429,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "half",
+      "version": "2.7.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/VoidStarKat/half-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/half-2.7.1/LICENSE-APACHE",
+          "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+        },
+        {
+          "path": "third_party/notices/rust/half-2.7.1/LICENSE-MIT",
+          "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "hash32",
       "version": "0.3.1",
       "license_expression": "MIT OR Apache-2.0",
@@ -1104,6 +1466,27 @@
         {
           "path": "third_party/notices/rust/hash32-0.3.1/LICENSE-MIT",
           "sha256": "c986bcdb83103d4ddf58aeb7b5302359782e54dc4eea14a0cc27c62dcbd50729"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "hashbrown",
+      "version": "0.17.2",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rust-lang/hashbrown",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/hashbrown-0.17.2/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/hashbrown-0.17.2/LICENSE-MIT",
+          "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
         }
       ]
     },
@@ -1360,6 +1743,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "iana-time-zone",
+      "version": "0.1.65",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/strawlab/iana-time-zone",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/iana-time-zone-0.1.65/LICENSE-APACHE",
+          "sha256": "696759d65dfe558ff7d9f031c76db19ec5c0767470fb67c4e8d990820d1e99c9"
+        },
+        {
+          "path": "third_party/notices/rust/iana-time-zone-0.1.65/LICENSE-MIT",
+          "sha256": "da28ccc6b158fc2d8cccc74e99794b1cff1d29bd7bbeb019442fcf0c04c6cad9"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "icu_collections",
       "version": "2.3.0",
       "license_expression": "Unicode-3.0",
@@ -1521,6 +1925,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "indexmap",
+      "version": "2.15.0",
+      "license_expression": "Apache-2.0 OR MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/indexmap-rs/indexmap",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/indexmap-2.15.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/indexmap-2.15.0/LICENSE-MIT",
+          "sha256": "ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "ipnet",
       "version": "2.12.2",
       "license_expression": "MIT OR Apache-2.0",
@@ -1558,6 +1983,27 @@
         {
           "path": "third_party/notices/rust/itoa-1.0.18/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "jobserver",
+      "version": "0.1.36",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "build"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rust-lang/jobserver-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/jobserver-0.1.36/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/jobserver-0.1.36/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
         }
       ]
     },
@@ -1690,6 +2136,23 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "lz4_flex",
+      "version": "0.14.2",
+      "license_expression": "MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/pseitz/lz4_flex",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/lz4_flex-0.14.2/LICENSE",
+          "sha256": "0982c33390159842ecce8e9d6ce2e5e39961fe0e0ffbb2eec39c9ba46db6db10"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "memchr",
       "version": "2.8.3",
       "license_expression": "Unlicense OR MIT",
@@ -1706,35 +2169,6 @@
         {
           "path": "third_party/notices/rust/memchr-2.8.3/LICENSE-MIT",
           "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
-      "name": "miniz_oxide",
-      "version": "0.9.1",
-      "license_expression": "MIT OR Zlib OR Apache-2.0",
-      "scopes": [
-        "runtime"
-      ],
-      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
-      "repository": "https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide",
-      "notices": [
-        {
-          "path": "third_party/notices/rust/miniz_oxide-0.9.1/LICENSE",
-          "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
-        },
-        {
-          "path": "third_party/notices/rust/miniz_oxide-0.9.1/LICENSE-APACHE.md",
-          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
-        },
-        {
-          "path": "third_party/notices/rust/miniz_oxide-0.9.1/LICENSE-MIT.md",
-          "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
-        },
-        {
-          "path": "third_party/notices/rust/miniz_oxide-0.9.1/LICENSE-ZLIB.md",
-          "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
         }
       ]
     },
@@ -1772,6 +2206,48 @@
         },
         {
           "path": "third_party/notices/rust/num-bigint-0.4.8/LICENSE-MIT",
+          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "num-bigint",
+      "version": "0.5.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rust-num/num-bigint",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/num-bigint-0.5.1/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/num-bigint-0.5.1/LICENSE-MIT",
+          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "num-complex",
+      "version": "0.4.6",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/rust-num/num-complex",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/num-complex-0.4.6/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/num-complex-0.4.6/LICENSE-MIT",
           "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
         }
       ]
@@ -1841,6 +2317,56 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "num_enum",
+      "version": "0.7.7",
+      "license_expression": "BSD-3-Clause OR MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/illicitonion/num_enum",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/num_enum-0.7.7/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/num_enum-0.7.7/LICENSE-BSD",
+          "sha256": "0be96d891d00e0ae0df75d7f3289b12871c000a1f5ac744f3b570768d4bb277c"
+        },
+        {
+          "path": "third_party/notices/rust/num_enum-0.7.7/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "num_enum_derive",
+      "version": "0.7.7",
+      "license_expression": "BSD-3-Clause OR MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/illicitonion/num_enum",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/num_enum_derive-0.7.7/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/num_enum_derive-0.7.7/LICENSE-BSD",
+          "sha256": "0be96d891d00e0ae0df75d7f3289b12871c000a1f5ac744f3b570768d4bb277c"
+        },
+        {
+          "path": "third_party/notices/rust/num_enum_derive-0.7.7/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "once_cell",
       "version": "1.21.4",
       "license_expression": "MIT OR Apache-2.0",
@@ -1858,6 +2384,48 @@
         {
           "path": "third_party/notices/rust/once_cell-1.21.4/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "parquet",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/parquet-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/parquet-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "parquet-geospatial",
+      "version": "60.3.0",
+      "license_expression": "Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/apache/arrow-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/parquet-geospatial-60.3.0/LICENSE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "third_party/notices/rust/parquet-geospatial-60.3.0/NOTICE.txt",
+          "sha256": "d3b527365d81aada51b295726a6fe239f6d93a0b3b4719cc5e7e5c33e55aa7ab"
         }
       ]
     },
@@ -1885,7 +2453,7 @@
     {
       "ecosystem": "Rust",
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "license_expression": "Apache-2.0 OR MIT",
       "scopes": [
         "runtime"
@@ -1894,11 +2462,11 @@
       "repository": "https://github.com/taiki-e/pin-project-lite",
       "notices": [
         {
-          "path": "third_party/notices/rust/pin-project-lite-0.2.17/LICENSE-APACHE",
+          "path": "third_party/notices/rust/pin-project-lite-0.2.19/LICENSE-APACHE",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
-          "path": "third_party/notices/rust/pin-project-lite-0.2.17/LICENSE-MIT",
+          "path": "third_party/notices/rust/pin-project-lite-0.2.19/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -1938,6 +2506,27 @@
         {
           "path": "third_party/notices/rust/potential_utf-0.1.6/LICENSE",
           "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "proc-macro-crate",
+      "version": "3.5.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/bkchr/proc-macro-crate",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/proc-macro-crate-3.5.0/LICENSE-APACHE",
+          "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+        },
+        {
+          "path": "third_party/notices/rust/proc-macro-crate-3.5.0/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -2279,6 +2868,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "rustc_version",
+      "version": "0.4.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "build"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/djc/rustc-version-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/rustc_version-0.4.1/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/rustc_version-0.4.1/LICENSE-MIT",
+          "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "rustix",
       "version": "1.1.4",
       "license_expression": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
@@ -2367,6 +2977,27 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "rustversion",
+      "version": "1.0.23",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dtolnay/rustversion",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/rustversion-1.0.23/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/rustversion-1.0.23/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "ruzstd",
       "version": "0.9.1",
       "license_expression": "MIT",
@@ -2426,8 +3057,29 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "seq-macro",
+      "version": "0.3.6",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dtolnay/seq-macro",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/seq-macro-0.3.6/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/seq-macro-0.3.6/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
         "runtime"
@@ -2436,11 +3088,11 @@
       "repository": "https://github.com/serde-rs/serde",
       "notices": [
         {
-          "path": "third_party/notices/rust/serde-1.0.229/LICENSE-APACHE",
+          "path": "third_party/notices/rust/serde-1.0.230/LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
         },
         {
-          "path": "third_party/notices/rust/serde-1.0.229/LICENSE-MIT",
+          "path": "third_party/notices/rust/serde-1.0.230/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2448,7 +3100,7 @@
     {
       "ecosystem": "Rust",
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
         "runtime"
@@ -2457,11 +3109,11 @@
       "repository": "https://github.com/serde-rs/serde",
       "notices": [
         {
-          "path": "third_party/notices/rust/serde_core-1.0.229/LICENSE-APACHE",
+          "path": "third_party/notices/rust/serde_core-1.0.230/LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
         },
         {
-          "path": "third_party/notices/rust/serde_core-1.0.229/LICENSE-MIT",
+          "path": "third_party/notices/rust/serde_core-1.0.230/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2469,7 +3121,7 @@
     {
       "ecosystem": "Rust",
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
         "runtime"
@@ -2478,11 +3130,11 @@
       "repository": "https://github.com/serde-rs/serde",
       "notices": [
         {
-          "path": "third_party/notices/rust/serde_derive-1.0.229/LICENSE-APACHE",
+          "path": "third_party/notices/rust/serde_derive-1.0.230/LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
         },
         {
-          "path": "third_party/notices/rust/serde_derive-1.0.229/LICENSE-MIT",
+          "path": "third_party/notices/rust/serde_derive-1.0.230/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2594,18 +3246,22 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "simd-adler32",
-      "version": "0.3.10",
-      "license_expression": "MIT",
+      "name": "simdutf8",
+      "version": "0.1.5",
+      "license_expression": "MIT OR Apache-2.0",
       "scopes": [
-        "runtime"
+        "optional runtime"
       ],
       "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
-      "repository": "https://github.com/mcountryman/simd-adler32",
+      "repository": "https://github.com/rusticstuff/simdutf8",
       "notices": [
         {
-          "path": "third_party/notices/rust/simd-adler32-0.3.10/LICENSE.md",
-          "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+          "path": "third_party/notices/rust/simdutf8-0.1.5/LICENSE-Apache",
+          "sha256": "0cec06e0e55fbc3dc5cee4fca9b607f66cb8f4e4dbcf3b3c013594dd156732e9"
+        },
+        {
+          "path": "third_party/notices/rust/simdutf8-0.1.5/LICENSE-MIT",
+          "sha256": "1847e0e0698142ed4347c1441a9fa81c8fbddd44b1d8bbcd5e3647f991759d7f"
         }
       ]
     },
@@ -2644,6 +3300,23 @@
         {
           "path": "third_party/notices/rust/smallvec-1.16.0/LICENSE-MIT",
           "sha256": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "snap",
+      "version": "1.1.2",
+      "license_expression": "BSD-3-Clause",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/BurntSushi/rust-snappy",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/snap-1.1.2/COPYING",
+          "sha256": "7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967"
         }
       ]
     },
@@ -2806,6 +3479,27 @@
     {
       "ecosystem": "Rust",
       "name": "thiserror",
+      "version": "1.0.69",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dtolnay/thiserror",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/thiserror-1.0.69/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/thiserror-1.0.69/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "thiserror",
       "version": "2.0.20",
       "license_expression": "MIT OR Apache-2.0",
       "scopes": [
@@ -2820,6 +3514,27 @@
         },
         {
           "path": "third_party/notices/rust/thiserror-2.0.20/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "thiserror-impl",
+      "version": "1.0.69",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/dtolnay/thiserror",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/thiserror-impl-1.0.69/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "third_party/notices/rust/thiserror-impl-1.0.69/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
@@ -2842,6 +3557,22 @@
         {
           "path": "third_party/notices/rust/thiserror-impl-2.0.20/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "tiny-keccak",
+      "version": "2.0.2",
+      "license_expression": "CC0-1.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/tiny-keccak-2.0.2/LICENSE",
+          "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
         }
       ]
     },
@@ -2947,6 +3678,69 @@
         {
           "path": "third_party/notices/rust/tokio-rustls-0.26.5/LICENSE-MIT",
           "sha256": "e20fa2b8e0a2565f24a792b94b4bf4b6c2b9d36f781d8a9516e218a036e6677a"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "toml_datetime",
+      "version": "1.1.3+spec-1.1.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/toml-rs/toml",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/toml_datetime-1.1.3+spec-1.1.0/LICENSE-APACHE",
+          "sha256": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe"
+        },
+        {
+          "path": "third_party/notices/rust/toml_datetime-1.1.3+spec-1.1.0/LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "toml_edit",
+      "version": "0.25.22+spec-1.1.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/toml-rs/toml",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/toml_edit-0.25.22+spec-1.1.0/LICENSE-APACHE",
+          "sha256": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe"
+        },
+        {
+          "path": "third_party/notices/rust/toml_edit-0.25.22+spec-1.1.0/LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "toml_parser",
+      "version": "1.1.7+spec-1.1.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/toml-rs/toml",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/toml_parser-1.1.7+spec-1.1.0/LICENSE-APACHE",
+          "sha256": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe"
+        },
+        {
+          "path": "third_party/notices/rust/toml_parser-1.1.7+spec-1.1.0/LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
         }
       ]
     },
@@ -3277,6 +4071,44 @@
     },
     {
       "ecosystem": "Rust",
+      "name": "winnow",
+      "version": "1.0.5",
+      "license_expression": "MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/winnow-rs/winnow",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/winnow-1.0.5/LICENSE-MIT",
+          "sha256": "cb5aedb296c5246d1f22e9099f925a65146f9f0d6b4eebba97fd27a6cdbbab2d"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "wkb",
+      "version": "0.9.3",
+      "license_expression": "MIT OR Apache-2.0",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/georust/wkb",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/wkb-0.9.3/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "third_party/notices/rust/wkb-0.9.3/LICENSE-MIT",
+          "sha256": "6daf4a7c885a42322807913633584afd026cf0b6f2b3bb7125edf6113452f5b2"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
       "name": "writeable",
       "version": "0.6.4",
       "license_expression": "Unicode-3.0",
@@ -3323,6 +4155,56 @@
         {
           "path": "third_party/notices/rust/yoke-derive-0.8.2/LICENSE",
           "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zerocopy",
+      "version": "0.8.66",
+      "license_expression": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/google/zerocopy",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zerocopy-0.8.66/LICENSE-APACHE",
+          "sha256": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3"
+        },
+        {
+          "path": "third_party/notices/rust/zerocopy-0.8.66/LICENSE-BSD",
+          "sha256": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32"
+        },
+        {
+          "path": "third_party/notices/rust/zerocopy-0.8.66/LICENSE-MIT",
+          "sha256": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zerocopy-derive",
+      "version": "0.8.66",
+      "license_expression": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/google/zerocopy",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zerocopy-derive-0.8.66/LICENSE-APACHE",
+          "sha256": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3"
+        },
+        {
+          "path": "third_party/notices/rust/zerocopy-derive-0.8.66/LICENSE-BSD",
+          "sha256": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32"
+        },
+        {
+          "path": "third_party/notices/rust/zerocopy-derive-0.8.66/LICENSE-MIT",
+          "sha256": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
         }
       ]
     },
@@ -3463,6 +4345,69 @@
         {
           "path": "third_party/notices/rust/zmij-1.0.23/LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zstd",
+      "version": "0.14.6",
+      "license_expression": "BSD-3-Clause",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/gyscos/zstd-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zstd-0.14.6/LICENSE",
+          "sha256": "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zstd-safe",
+      "version": "8.5.0",
+      "license_expression": "BSD-3-Clause",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/gyscos/zstd-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zstd-safe-8.5.0/LICENSE",
+          "sha256": "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+        }
+      ]
+    },
+    {
+      "ecosystem": "Rust",
+      "name": "zstd-sys",
+      "version": "2.2.1+zstd.1.6.0",
+      "license_expression": "BSD-3-Clause AND BSD-2-Clause",
+      "scopes": [
+        "optional runtime"
+      ],
+      "relationship": "Cargo dependency; target-resolution superset, not proof of machine-code inclusion",
+      "repository": "https://github.com/gyscos/zstd-rs",
+      "notices": [
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/LICENSE",
+          "sha256": "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+        },
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/LICENSE.BSD-2-Clause",
+          "sha256": "982cd76c8a6b5c597aa999be672c4f16b953eb6d074fe29c0a931d7aae2c8fc2"
+        },
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/LICENSE.BSD-3-Clause",
+          "sha256": "bf7017a73a95ea63bf3716b13ec2bcd79c92942356e3408c6fb66332bad6d977"
+        },
+        {
+          "path": "third_party/notices/rust/zstd-sys-2.2.1+zstd.1.6.0/zstd_LICENSE",
+          "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
         }
       ]
     }

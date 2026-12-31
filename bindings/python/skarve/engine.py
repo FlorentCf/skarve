@@ -1000,6 +1000,265 @@ class Engine:
             import polars as pl
             return pl.DataFrame(cols)
 
+    def inspect_geoparquet(self, location):
+        """Inspect a local or remote GeoParquet 2.0 / 1.x file without decoding data pages."""
+        fn = self._lib.re_inspect_geoparquet
+        fn.argtypes = [ctypes.c_char_p]
+        fn.restype = ctypes.c_void_p
+        pointer = fn(str(location).encode("utf-8"))
+        if not pointer:
+            raise EngineError("native returned null")
+        try:
+            response = json.loads(ctypes.string_at(pointer))
+        finally:
+            self._lib.re_free_string(pointer)
+        if not response["ok"]:
+            raise EngineError(response["error"])
+        return response["result"]
+
+    def cleave_geoparquet(
+        self,
+        raster,
+        zones,
+        *,
+        id_column=None,
+        geometry_column=None,
+        passthrough=None,
+        stats=None,
+        metrics=None,
+        bands=None,
+        crs=None,
+        reproject=False,
+        allow_rotated=False,
+        output=None,
+        include_geometry=False,
+        strategy="auto",
+        batch_size=16384,
+        prune_row_groups=True,
+        prune_pages=True,
+        coalesce_gap_bytes=None,
+        zstd_level=3,
+        output_row_group_size=65536,
+        tile_cache_bytes=64 << 20,
+        budget=None,
+        return_type="arrow",
+        return_metrics=False,
+    ):
+        """Compute zonal statistics directly from a GeoParquet 2.0 / 1.x file.
+
+        When ``output`` is provided, streams results directly to Parquet/GeoParquet 2.0
+        and returns execution metrics. Otherwise exports directly through the Apache
+        Arrow C Data Interface (including passthrough attributes and ``geoarrow.wkb``
+        geometry columns when requested) and returns a ``pyarrow.RecordBatch`` (or
+        ``polars.DataFrame``, ``pandas.DataFrame``, or ``geopandas.GeoDataFrame``
+        via ``return_type``).
+
+        Note: ``strategy="hybrid_spatial"`` is experimental and never auto-selected
+        by ``strategy="auto"``.
+        """
+        if stats is not None and metrics is not None:
+            raise TypeError("Use stats or metrics, not both")
+        selected_stats = list(stats if stats is not None else (metrics if metrics is not None else []))
+        passthrough_cols = list(passthrough) if passthrough else []
+        job = {
+            "raster": str(raster),
+            "zones": str(zones),
+            "geometry_column": geometry_column,
+            "id_column": id_column,
+            "passthrough_columns": passthrough_cols,
+            "statistics": selected_stats,
+            "bands": list(bands) if bands is not None else [],
+            "crs": crs,
+            "reproject": bool(reproject),
+            "allow_rotated": bool(allow_rotated),
+            "output": str(output) if output is not None else None,
+            "include_geometry": bool(include_geometry),
+            "strategy": strategy,
+            "batch_size": int(batch_size),
+            "prune_row_groups": bool(prune_row_groups),
+            "prune_pages": bool(prune_pages),
+            "zstd_level": int(zstd_level),
+            "output_row_group_size": int(output_row_group_size),
+            "tile_cache_bytes": int(tile_cache_bytes),
+        }
+        if coalesce_gap_bytes is not None:
+            job["coalesce_gap_bytes"] = int(coalesce_gap_bytes)
+        if budget is not None:
+            job["budget"] = dict(budget)
+
+        encoded = json.dumps(job, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        want_arrow = job["output"] is None
+        out_array = _ArrowArray() if want_arrow else None
+        out_schema = _ArrowSchema() if want_arrow else None
+
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            fn = self._lib.re_cleave_geoparquet
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.POINTER(_ArrowArray),
+                ctypes.POINTER(_ArrowSchema),
+            ]
+            fn.restype = ctypes.c_void_p
+            pointer = fn(
+                handle,
+                encoded,
+                ctypes.byref(out_array) if want_arrow else None,
+                ctypes.byref(out_schema) if want_arrow else None,
+            )
+            if not pointer:
+                if want_arrow:
+                    _release_arrow_pair(out_array, out_schema)
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+            if not response["ok"]:
+                if want_arrow:
+                    _release_arrow_pair(out_array, out_schema)
+                raise EngineError(response["error"])
+        finally:
+            self._guard.release()
+
+        exec_metrics = response["result"]["metrics"]
+        if output is not None:
+            return exec_metrics
+
+        try:
+            import pyarrow as pa
+        except ImportError:
+            holder = ArrowCResult(out_array, out_schema, exec_metrics)
+            return (holder, exec_metrics) if return_metrics else holder
+
+        try:
+            batch = pa.RecordBatch._import_from_c(
+                ctypes.addressof(out_array), ctypes.addressof(out_schema)
+            )
+        except Exception:
+            _release_arrow_pair(out_array, out_schema)
+            raise
+        result = _convert_arrow_output(batch, return_type)
+        return (result, exec_metrics) if return_metrics else result
+
+    def query_geoparquet(
+        self,
+        source,
+        *,
+        bbox=None,
+        polygon=None,
+        columns=None,
+        geometry_column=None,
+        include_geometry=True,
+        crs=None,
+        filter_crs=None,
+        reproject_filter=False,
+        output=None,
+        limit=None,
+        batch_size=16384,
+        prune_row_groups=True,
+        prune_pages=True,
+        coalesce_gap_bytes=None,
+        zstd_level=3,
+        output_row_group_size=65536,
+        return_type="arrow",
+        return_metrics=False,
+    ):
+        """Standalone spatial vector extraction from a local or remote GeoParquet 2.0 / 1.x dataset.
+
+        Supports Points, MultiPoints, LineStrings, MultiLineStrings, Polygons, and
+        MultiPolygons with planar 2D semantics, optional bbox and exact polygon
+        filtering, attribute column projection, row-group + page-level pruning, and
+        coalesced HTTP range reads. Operates independently of raster inputs.
+        """
+        query = {
+            "source": str(source),
+            "geometry_column": geometry_column,
+            "columns": list(columns) if columns is not None else None,
+            "include_geometry": bool(include_geometry),
+            "bbox": [float(v) for v in bbox] if bbox is not None else None,
+            "polygon": _normalize_geometry(polygon) if polygon is not None else None,
+            "crs": crs,
+            "filter_crs": filter_crs,
+            "reproject_filter": bool(reproject_filter),
+            "output": str(output) if output is not None else None,
+            "limit": int(limit) if limit is not None else None,
+            "batch_size": int(batch_size),
+            "prune_row_groups": bool(prune_row_groups),
+            "prune_pages": bool(prune_pages),
+            "zstd_level": int(zstd_level),
+            "output_row_group_size": int(output_row_group_size),
+        }
+        if coalesce_gap_bytes is not None:
+            query["coalesce_gap_bytes"] = int(coalesce_gap_bytes)
+
+        encoded = json.dumps(query, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        want_arrow = query["output"] is None
+        out_array = _ArrowArray() if want_arrow else None
+        out_schema = _ArrowSchema() if want_arrow else None
+
+        if not self._guard.acquire(blocking=False):
+            raise EngineError("session busy; use separate bounded sessions")
+        try:
+            with self._state:
+                if not self._handle:
+                    raise EngineError("engine is closed")
+                handle = self._handle
+            fn = self._lib.re_query_geoparquet
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.POINTER(_ArrowArray),
+                ctypes.POINTER(_ArrowSchema),
+            ]
+            fn.restype = ctypes.c_void_p
+            pointer = fn(
+                handle,
+                encoded,
+                ctypes.byref(out_array) if want_arrow else None,
+                ctypes.byref(out_schema) if want_arrow else None,
+            )
+            if not pointer:
+                if want_arrow:
+                    _release_arrow_pair(out_array, out_schema)
+                raise EngineError("native returned null")
+            try:
+                response = json.loads(ctypes.string_at(pointer))
+            finally:
+                self._lib.re_free_string(pointer)
+            if not response["ok"]:
+                if want_arrow:
+                    _release_arrow_pair(out_array, out_schema)
+                raise EngineError(response["error"])
+        finally:
+            self._guard.release()
+
+        exec_metrics = response["result"]["metrics"]
+        if output is not None:
+            return exec_metrics
+
+        try:
+            import pyarrow as pa
+        except ImportError:
+            holder = ArrowCResult(out_array, out_schema, exec_metrics)
+            return (holder, exec_metrics) if return_metrics else holder
+
+        try:
+            batch = pa.RecordBatch._import_from_c(
+                ctypes.addressof(out_array), ctypes.addressof(out_schema)
+            )
+        except Exception:
+            _release_arrow_pair(out_array, out_schema)
+            raise
+        result = _convert_arrow_output(batch, return_type)
+        return (result, exec_metrics) if return_metrics else result
+
     def inspect_source(self, source="source"):
         return self.call(dict(op="source_info", source=source))
 
@@ -1189,3 +1448,134 @@ def _cleave_job(job):
 
 
 Skarve = Engine
+
+
+def _convert_arrow_output(obj, return_type):
+    if return_type == "arrow":
+        return obj
+    if return_type == "polars":
+        import polars as pl
+        return pl.from_arrow(obj)
+    if return_type == "pandas":
+        return obj.to_pandas()
+    if return_type == "geopandas":
+        import geopandas as gpd
+        import pyarrow as pa
+        tbl = pa.Table.from_batches([obj]) if isinstance(obj, pa.RecordBatch) else obj
+        return gpd.GeoDataFrame.from_arrow(tbl)
+    raise ValueError("return_type must be 'arrow', 'polars', 'pandas', or 'geopandas'")
+
+
+def inspect_geoparquet(zones, *, library=None):
+    """Inspect a local or remote GeoParquet 2.0 / 1.x file."""
+    with Engine(library=library) as engine:
+        return engine.inspect_geoparquet(zones)
+
+
+def query_geoparquet(
+    source,
+    *,
+    bbox=None,
+    polygon=None,
+    columns=None,
+    geometry_column=None,
+    include_geometry=True,
+    crs=None,
+    filter_crs=None,
+    reproject_filter=False,
+    output=None,
+    limit=None,
+    batch_size=16384,
+    prune_row_groups=True,
+    prune_pages=True,
+    coalesce_gap_bytes=None,
+    zstd_level=3,
+    output_row_group_size=65536,
+    return_type="arrow",
+    return_metrics=False,
+    library=None,
+):
+    """One-call standalone GeoParquet spatial vector extraction helper."""
+    with Engine(library=library) as engine:
+        return engine.query_geoparquet(
+            source=source,
+            bbox=bbox,
+            polygon=polygon,
+            columns=columns,
+            geometry_column=geometry_column,
+            include_geometry=include_geometry,
+            crs=crs,
+            filter_crs=filter_crs,
+            reproject_filter=reproject_filter,
+            output=output,
+            limit=limit,
+            batch_size=batch_size,
+            prune_row_groups=prune_row_groups,
+            prune_pages=prune_pages,
+            coalesce_gap_bytes=coalesce_gap_bytes,
+            zstd_level=zstd_level,
+            output_row_group_size=output_row_group_size,
+            return_type=return_type,
+            return_metrics=return_metrics,
+        )
+
+
+def cleave(
+    raster,
+    zones,
+    *,
+    id_column=None,
+    geometry_column=None,
+    passthrough=None,
+    stats=None,
+    metrics=None,
+    bands=None,
+    crs=None,
+    reproject=False,
+    allow_rotated=False,
+    output=None,
+    include_geometry=False,
+    strategy="auto",
+    batch_size=16384,
+    prune_row_groups=True,
+    prune_pages=True,
+    coalesce_gap_bytes=None,
+    budget=None,
+    return_type="arrow",
+    return_metrics=False,
+    library=None,
+):
+    """One-call GeoParquet zonal statistics helper.
+
+    Example:
+        result = skarve.cleave(
+            raster="population.tif",
+            zones="zones.parquet",
+            id_column="municipality_id",
+            stats=["sum", "mean"],
+        )
+    """
+    with Engine(library=library) as engine:
+        return engine.cleave_geoparquet(
+            raster=raster,
+            zones=zones,
+            id_column=id_column,
+            geometry_column=geometry_column,
+            passthrough=passthrough,
+            stats=stats,
+            metrics=metrics,
+            bands=bands,
+            crs=crs,
+            reproject=reproject,
+            allow_rotated=allow_rotated,
+            output=output,
+            include_geometry=include_geometry,
+            strategy=strategy,
+            batch_size=batch_size,
+            prune_row_groups=prune_row_groups,
+            prune_pages=prune_pages,
+            coalesce_gap_bytes=coalesce_gap_bytes,
+            budget=budget,
+            return_type=return_type,
+            return_metrics=return_metrics,
+        )

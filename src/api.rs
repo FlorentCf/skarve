@@ -168,6 +168,32 @@ impl Skarve {
         self.request(json!({"op": "cleave_columns", "job": job}))
     }
 
+    /// Inspect a local or remote GeoParquet 2.0 / 1.x file's schema, CRS, edge
+    /// semantics, and per-row-group spatial statistics without decoding data pages.
+    #[cfg(feature = "geoparquet")]
+    pub fn inspect_geoparquet(&self, location: &str) -> Result<crate::geoparquet::GeoParquetInfo> {
+        crate::geoparquet::inspect_geoparquet(location)
+    }
+
+    /// Execute a direct GeoParquet 2.0 / 1.x zonal statistics job against a raster.
+    #[cfg(feature = "geoparquet")]
+    pub fn cleave_geoparquet(
+        &mut self,
+        job: &crate::geoparquet::GeoParquetJob,
+    ) -> Result<crate::geoparquet::GeoParquetResult> {
+        crate::geoparquet::cleave_geoparquet(&mut self.session, job, false, &self.cancellation.0)
+    }
+
+    /// Execute a standalone GeoParquet 2.0 / 1.x spatial vector extraction query
+    /// (bbox and/or exact polygon intersection, attribute projection, local or remote).
+    #[cfg(feature = "geoparquet")]
+    pub fn query_geoparquet(
+        &mut self,
+        query: &crate::vector_query::VectorQuerySpec,
+    ) -> Result<crate::vector_query::VectorQueryResult> {
+        crate::vector_query::query_geoparquet(&mut self.session, query, &self.cancellation.0)
+    }
+
     /// Start a genuine shared-scan polygon × raster-slice job.
     ///
     /// `job` uses the documented `zones`, `slices`, `crs`, `options` and `budget`

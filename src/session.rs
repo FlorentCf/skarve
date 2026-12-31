@@ -18,6 +18,8 @@ pub struct Session {
     exactextract_jobs: HashMap<String, crate::exactextract_job::Job>,
     job_provenance: HashMap<String, Value>,
     retained_indexes: HashMap<String, RegisteredIndex>,
+    #[cfg(feature = "geoparquet")]
+    geoparquet_metadata_cache: crate::geoparquet_io::GeoParquetMetadataCache,
 }
 struct RegisteredIndex {
     source: String,
@@ -149,6 +151,28 @@ impl Session {
         Ok(result)
     }
 
+    #[cfg(feature = "geoparquet")]
+    pub(crate) fn tile_cache_limit(&self) -> usize {
+        self.tile_cache.limit()
+    }
+
+    #[cfg(feature = "geoparquet")]
+    pub(crate) fn set_tile_cache_limit(&mut self, limit: usize) -> Result<()> {
+        self.tile_cache.set_limit(limit)
+    }
+
+    #[cfg(feature = "geoparquet")]
+    pub(crate) fn tile_cache_mut(&mut self) -> &mut crate::tile_cache::TileCache {
+        &mut self.tile_cache
+    }
+
+    #[cfg(feature = "geoparquet")]
+    pub(crate) fn geoparquet_metadata_cache_mut(
+        &mut self,
+    ) -> &mut crate::geoparquet_io::GeoParquetMetadataCache {
+        &mut self.geoparquet_metadata_cache
+    }
+
     /// Execute a native batch `JobSpec` directly into a columnar `ColumnarBatchTable`
     /// without materializing intermediate per-row JSON trees.
     pub fn cleave_columnar(
@@ -215,7 +239,9 @@ impl Session {
                 .map(|(id, wkb)| crate::batch::Zone {
                     id,
                     version: "v1".into(),
-                    geometry: crate::geometry::wkb_to_value(&wkb),
+                    geometry: Value::Null,
+                    wkb: Some(wkb),
+                    empty_geometry: false,
                 })
                 .collect();
         }

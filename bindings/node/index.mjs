@@ -441,6 +441,73 @@ export class RasterEngine {
     }
     return this.request({ op: 'cleave_columns', job: normalizeJob(job) }, options);
   }
+  async inspectGeoParquet(location) {
+    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
+    if (!this.#api.inspectGeoParquet) {
+      this.#api.inspectGeoParquet = this.#api.lib.func('void *re_inspect_geoparquet(const char *location)');
+    }
+    const ptr = this.#api.inspectGeoParquet(String(location));
+    if (!ptr) throw new RasterEngineError('Native returned null');
+    try {
+      const env = JSON.parse(koffi.decode(ptr, 'char', -1));
+      if (!env.ok) throw new RasterEngineError(env.error);
+      return env.result;
+    } finally {
+      this.#api.freeString(ptr);
+    }
+  }
+  async cleaveGeoParquet(job, options = {}) {
+    const { signal } = options;
+    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
+    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
+    if (signal?.aborted) throw aborted();
+    if (!this.#api.cleaveGeoParquet) {
+      this.#api.cleaveGeoParquet = this.#api.lib.func('void *re_cleave_geoparquet(void *handle, const char *job_json, void *out_array, void *out_schema)');
+    }
+    const encoded = JSON.stringify(job);
+    this.#pending = new Promise((resolve, reject) => {
+      this.#api.cleaveGeoParquet.async(this.#handle, encoded, null, null, (err, ptr) => {
+        try {
+          if (err) throw err;
+          if (!ptr) throw new RasterEngineError('Native returned null');
+          const env = JSON.parse(koffi.decode(ptr, 'char', -1));
+          if (!env.ok) throw new RasterEngineError(env.error);
+          resolve(env.result);
+        } catch (e) { reject(e); }
+        finally { if (ptr) this.#api.freeString(ptr); }
+      });
+    });
+    try { return await this.#pending; }
+    finally { this.#pending = null; }
+  }
+  async queryGeoParquet(query, options = {}) {
+    const { signal } = options;
+    if (this.#closed) throw new RasterEngineError('Session is closed', 'CLOSED');
+    if (this.busy) throw new RasterEngineError('Session is busy; await its current request', 'BUSY');
+    if (signal?.aborted) throw aborted();
+    if (!this.#api.queryGeoParquet) {
+      this.#api.queryGeoParquet = this.#api.lib.func('void *re_query_geoparquet(void *handle, const char *query_json, void *out_array, void *out_schema)');
+    }
+    const payload = { ...query };
+    if (payload.polygon !== undefined && payload.polygon !== null) {
+      payload.polygon = normalizeGeometry(payload.polygon);
+    }
+    const encoded = JSON.stringify(payload);
+    this.#pending = new Promise((resolve, reject) => {
+      this.#api.queryGeoParquet.async(this.#handle, encoded, null, null, (err, ptr) => {
+        try {
+          if (err) throw err;
+          if (!ptr) throw new RasterEngineError('Native returned null');
+          const env = JSON.parse(koffi.decode(ptr, 'char', -1));
+          if (!env.ok) throw new RasterEngineError(env.error);
+          resolve(env.result);
+        } catch (e) { reject(e); }
+        finally { if (ptr) this.#api.freeString(ptr); }
+      });
+    });
+    try { return await this.#pending; }
+    finally { this.#pending = null; }
+  }
   sumSelectedSource(source, request, options = {}) {
     const { signal, ...nativeOptions } = options;
     return this.request({ ...nativeOptions, op: 'measure_ordered_source', source, request }, { signal });

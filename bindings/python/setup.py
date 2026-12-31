@@ -35,6 +35,7 @@ class BuildWithNative(build_py):
             if not Path(cargo).is_file() and not shutil.which(cargo):
                 raise RuntimeError("Skarve needs Rust (cargo) to build from source; install rustup first")
             pure_rust = os.environ.get("SKARVE_PURE_RUST") in ("1", "true", "TRUE", "yes", "YES")
+            geoparquet = os.environ.get("SKARVE_GEOPARQUET") in ("1", "true", "TRUE", "yes", "YES")
             if not pure_rust and sys.platform != "win32" and not (
                 shutil.which("gdal-config")
                 or os.environ.get("GDAL_INCLUDE_DIR")
@@ -74,6 +75,8 @@ class BuildWithNative(build_py):
                 cargo_cmd = [cargo, "build", "--locked", "--release", "-j", jobs]
                 if pure_rust:
                     cargo_cmd.append("--no-default-features")
+                if geoparquet:
+                    cargo_cmd.extend(["--features", "geoparquet"])
                 subprocess.run(cargo_cmd, cwd=sources[0].parent, env=env, check=True)
                 built = Path(temporary) / "release" / lib_name
                 built_binary = Path(temporary) / "release" / built_bin_name
