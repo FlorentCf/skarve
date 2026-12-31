@@ -1083,7 +1083,7 @@ class Engine:
         wkb_pa_array = None
         custom_zone_ids = None
 
-        # Detect GeoDataFrame / GeoSeries / PyArrow binary array for zero-JSON WKB import!
+        # Detect GeoDataFrame / GeoSeries / Arrow / GeoArrow / DuckDB relation for zero-JSON WKB import!
         if zones is not None and not isinstance(zones, list):
             try:
                 import pyarrow as pa
@@ -1105,8 +1105,26 @@ class Engine:
                 elif hasattr(zones, "index"):
                     custom_zone_ids = [str(v) for v in zones.index.tolist()]
                 job_dict["zones"] = []
-            elif pa is not None and isinstance(zones, pa.Array):
-                wkb_pa_array = zones
+            elif pa is not None and (
+                isinstance(zones, (pa.Array, pa.ChunkedArray, pa.RecordBatch, pa.Table, pa.RecordBatchReader))
+                or hasattr(zones, "__arrow_c_stream__")
+                or hasattr(zones, "__arrow_c_array__")
+            ):
+                from skarve.zones import _from_arrow, _is_same
+
+                parsed = _from_arrow(zones, include=True if not isinstance(zones, (pa.Array, pa.ChunkedArray)) else [])
+                job_crs = job_dict.get("crs")
+                if parsed.crs is not None:
+                    if job_crs is None:
+                        job_dict["crs"] = parsed.crs
+                    elif not _is_same(parsed.crs, job_crs):
+                        raise ValueError(
+                            f"the zones use {parsed.crs}, but the job's crs is {job_crs!r}: "
+                            "set job['crs'] to match the zones (and pass reproject=True if reprojection is intended)"
+                        )
+                wkb_pa_array = parsed.wkb
+                if "id" in parsed.columns:
+                    custom_zone_ids = [str(v) for v in parsed.columns["id"].to_pylist()]
                 job_dict["zones"] = []
 
         if wkb_pa_array is None:

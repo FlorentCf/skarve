@@ -146,7 +146,7 @@ def test_files_next_to_a_raster_say_what_it_does_not(tmp_path):
     world_file.write_text("10\n0\n0\n-20\n500005\n5999990\n")
     with Skarve() as engine, engine.infuse(str(path)) as source:
         assert zonal_stats(zone, source, "sum")["sum"].item() == 0 + 1 + 4 + 5
-        world_file.write_text("10\n0\n0\n-20\n500015\n5999990\n")
+        world_file.write_text("10\n0\n0\n-20\n500015.0\n5999990\n")
         with pytest.raises(EngineError, match="source changed since registration"):
             zonal_stats(zone, source, "sum")
     assert zonal_stats(zone, path, "sum")["sum"].item() == 0 + 4

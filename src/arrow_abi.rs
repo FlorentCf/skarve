@@ -738,8 +738,8 @@ pub(crate) unsafe fn borrow_wkb_array<'a>(
     );
     let format = unsafe { CStr::from_ptr(sch.format) }.to_bytes();
     ensure!(
-        matches!(format, b"z" | b"Z"),
-        "zones must be an Arrow array of type binary or large_binary, not {:?}",
+        matches!(format, b"z" | b"Z" | b"vz"),
+        "zones must be an Arrow array of type binary, large_binary, or binary_view, not {:?}",
         String::from_utf8_lossy(format)
     );
     let length = usize::try_from(arr.length).context("negative Arrow array length")?;
@@ -749,6 +749,54 @@ pub(crate) unsafe fn borrow_wkb_array<'a>(
         .context("Arrow offset overflow")?;
     if length == 0 {
         return WkbArray::new(&[], Offsets::Small(&[]), None);
+    }
+    if format == b"vz" {
+        ensure!(
+            arr.n_buffers >= 3 && !arr.buffers.is_null(),
+            "an Arrow binary_view array requires at least three buffers"
+        );
+        let n_buffers = usize::try_from(arr.n_buffers).context("Arrow n_buffers overflow")?;
+        let valid = unsafe { *arr.buffers };
+        let views_ptr = unsafe { *arr.buffers.add(1) };
+        ensure!(
+            !views_ptr.is_null(),
+            "the Arrow binary_view array of zones has no view buffer"
+        );
+        let views =
+            unsafe { std::slice::from_raw_parts(views_ptr.cast::<[u8; 16]>().add(offset), length) };
+        let variadic_count = n_buffers - 3;
+        let mut variadic = Vec::with_capacity(variadic_count);
+        if variadic_count > 0 {
+            let sizes_ptr = unsafe { *arr.buffers.add(n_buffers - 1) };
+            ensure!(
+                !sizes_ptr.is_null() && sizes_ptr.cast::<i64>().is_aligned(),
+                "the Arrow binary_view variadic buffer sizes are missing or unaligned"
+            );
+            let sizes =
+                unsafe { std::slice::from_raw_parts(sizes_ptr.cast::<i64>(), variadic_count) };
+            for (bi, &sz) in sizes.iter().enumerate() {
+                let byte_len = usize::try_from(sz)
+                    .context("negative Arrow binary_view variadic buffer size")?;
+                if byte_len == 0 {
+                    variadic.push(&[][..]);
+                } else {
+                    let bptr = unsafe { *arr.buffers.add(2 + bi) };
+                    ensure!(
+                        !bptr.is_null(),
+                        "Arrow binary_view variadic buffer {bi} is null for non-empty size {byte_len}"
+                    );
+                    variadic
+                        .push(unsafe { std::slice::from_raw_parts(bptr.cast::<u8>(), byte_len) });
+                }
+            }
+        }
+        let present = if arr.null_count == 0 || valid.is_null() {
+            None
+        } else {
+            let bits = unsafe { std::slice::from_raw_parts(valid.cast::<u8>(), end.div_ceil(8)) };
+            Some((bits, offset))
+        };
+        return WkbArray::from_views(views, variadic, present);
     }
     ensure!(
         arr.n_buffers == 3 && !arr.buffers.is_null(),
@@ -892,20 +940,111 @@ unsafe fn check_not_null(
     Ok(())
 }
 
+/// Read `ARROW:extension:name` from an Arrow C Data Interface schema's binary metadata buffer.
+unsafe fn read_schema_extension_name(sch: &ArrowSchema) -> Option<String> {
+    if sch.metadata.is_null() {
+        return None;
+    }
+    let mut ptr = sch.metadata.cast::<u8>();
+    let n_pairs = i32::from_ne_bytes(unsafe { ptr.cast::<[u8; 4]>().read_unaligned() });
+    if n_pairs <= 0 || n_pairs > 1024 {
+        return None;
+    }
+    ptr = unsafe { ptr.add(4) };
+    for _ in 0..n_pairs {
+        let klen = i32::from_ne_bytes(unsafe { ptr.cast::<[u8; 4]>().read_unaligned() });
+        if klen < 0 || klen > 65536 {
+            return None;
+        }
+        ptr = unsafe { ptr.add(4) };
+        let key = unsafe { std::slice::from_raw_parts(ptr, klen as usize) };
+        ptr = unsafe { ptr.add(klen as usize) };
+        let vlen = i32::from_ne_bytes(unsafe { ptr.cast::<[u8; 4]>().read_unaligned() });
+        if vlen < 0 || vlen > 1_048_576 {
+            return None;
+        }
+        ptr = unsafe { ptr.add(4) };
+        let val = unsafe { std::slice::from_raw_parts(ptr, vlen as usize) };
+        ptr = unsafe { ptr.add(vlen as usize) };
+        if key == b"ARROW:extension:name" {
+            return std::str::from_utf8(val).ok().map(str::to_owned);
+        }
+    }
+    None
+}
+
 unsafe fn extract_binary_slice<'a>(
     arr: &'a ArrowArray,
     format: &str,
     base_offset: usize,
     row: usize,
 ) -> Result<&'a [u8]> {
-    ensure!(
-        arr.n_buffers == 3 && !arr.buffers.is_null(),
-        "Arrow binary/utf8 array ({format}) requires n_buffers == 3"
-    );
     let idx = base_offset
         .checked_add(row)
         .context("Arrow row offset overflow")?;
     unsafe { check_not_null(arr, idx, row, "value")? };
+
+    if matches!(format, "vz" | "vu") {
+        ensure!(
+            arr.n_buffers >= 3 && !arr.buffers.is_null(),
+            "Arrow view array ({format}) requires n_buffers >= 3"
+        );
+        let n_buffers = usize::try_from(arr.n_buffers).context("Arrow n_buffers overflow")?;
+        let views_void = unsafe { *arr.buffers.add(1) };
+        ensure!(
+            !views_void.is_null(),
+            "Arrow ({format}) views buffer is null"
+        );
+        let view = unsafe { views_void.cast::<[u8; 16]>().add(idx).read_unaligned() };
+        let len = i32::from_le_bytes(view[0..4].try_into().unwrap());
+        let len = usize::try_from(len)
+            .with_context(|| format!("negative Arrow ({format}) view length at row {row}"))?;
+        if len == 0 {
+            return Ok(&[]);
+        }
+        if len <= 12 {
+            // Point directly into the stable inline view struct inside buffers[1].
+            let raw = unsafe { views_void.cast::<u8>().add(idx * 16 + 4) };
+            return Ok(unsafe { std::slice::from_raw_parts(raw, len) });
+        }
+        let buf_idx = i32::from_le_bytes(view[8..12].try_into().unwrap());
+        let buf_off = i32::from_le_bytes(view[12..16].try_into().unwrap());
+        let buf_idx = usize::try_from(buf_idx)
+            .with_context(|| format!("negative Arrow ({format}) variadic index at row {row}"))?;
+        let buf_off = usize::try_from(buf_off)
+            .with_context(|| format!("negative Arrow ({format}) variadic offset at row {row}"))?;
+        let variadic_count = n_buffers - 3;
+        ensure!(
+            buf_idx < variadic_count,
+            "Arrow ({format}) variadic buffer index {buf_idx} out of range ({variadic_count}) at row {row}"
+        );
+        let sizes_void = unsafe { *arr.buffers.add(n_buffers - 1) };
+        ensure!(
+            !sizes_void.is_null(),
+            "Arrow ({format}) variadic buffer sizes pointer is null"
+        );
+        let buf_size = unsafe { sizes_void.cast::<i64>().add(buf_idx).read_unaligned() };
+        let buf_size = usize::try_from(buf_size)
+            .with_context(|| format!("negative Arrow ({format}) variadic buffer size"))?;
+        let end = buf_off
+            .checked_add(len)
+            .context("Arrow view offset overflow")?;
+        ensure!(
+            end <= buf_size,
+            "Arrow ({format}) view slice {buf_off}..{end} exceeds variadic buffer size {buf_size} at row {row}"
+        );
+        let data_void = unsafe { *arr.buffers.add(2 + buf_idx) };
+        ensure!(
+            !data_void.is_null(),
+            "Arrow ({format}) variadic data buffer {buf_idx} is null at row {row}"
+        );
+        return Ok(unsafe { std::slice::from_raw_parts(data_void.cast::<u8>().add(buf_off), len) });
+    }
+
+    ensure!(
+        arr.n_buffers == 3 && !arr.buffers.is_null(),
+        "Arrow binary/utf8 array ({format}) requires n_buffers == 3"
+    );
 
     let offsets_void = unsafe { *arr.buffers.add(1) };
     ensure!(
@@ -965,7 +1104,7 @@ unsafe fn extract_id_string(
         .context("Arrow id effective offset overflow")?;
 
     let id = match format {
-        "u" | "U" => {
+        "u" | "U" | "vu" => {
             let bytes = unsafe { extract_binary_slice(arr, format, base_offset, row)? };
             std::str::from_utf8(bytes)
                 .with_context(|| format!("Arrow zone id at row {row} is not valid UTF-8"))?
@@ -994,7 +1133,7 @@ unsafe fn extract_id_string(
             }
         }
         other => bail!(
-            "unsupported Arrow id column format {other:?} (expected 'u', 'U', 'l', 'i', 'L', or 'I')"
+            "unsupported Arrow id column format {other:?} (expected 'u', 'U', 'vu', 'l', 'i', 'L', or 'I')"
         ),
     };
     ensure!(
@@ -1021,9 +1160,11 @@ fn format_synthetic_id(id_prefix: &str, row: usize) -> Result<String> {
 /// Import WKB polygon zones from an Apache Arrow / GeoArrow [`ArrowArray`] + [`ArrowSchema`].
 ///
 /// Supported input layouts:
-/// - Binary (`"z"`) or LargeBinary (`"Z"`) WKB geometry column (including `geoarrow.wkb`).
-/// - Struct (`"+s"`) RecordBatch with a `"geometry"` or `"wkb"` (`"z"`/`"Z"`) column and an
-///   optional `"id"` (`"u"`/`"U"`/`"l"`/`"i"`/`"L"`/`"I"`) column.
+/// - Binary (`"z"`), LargeBinary (`"Z"`), or BinaryView (`"vz"`) WKB geometry column (including
+///   `geoarrow.wkb` and `ogc.wkb`).
+/// - Struct (`"+s"`) RecordBatch with a `geoarrow.wkb`/`ogc.wkb` extension column or a
+///   `"geometry"`/`"geom"`/`"wkb_geometry"`/`"wkb"` (`"z"`/`"Z"`/`"vz"`) column and an optional
+///   `"id"` (`"u"`/`"U"`/`"vu"`/`"l"`/`"i"`/`"L"`/`"I"`) column.
 ///
 /// Does **not** consume or call `release` on `array` or `schema` (borrow-only inspection).
 ///
@@ -1072,7 +1213,7 @@ pub unsafe fn import_wkb_zones_from_arrow(
     }
 
     match fmt {
-        "z" | "Z" => {
+        "z" | "Z" | "vz" => {
             let mut out = Vec::with_capacity(len);
             let mut total_bytes: usize = 0;
             for r in 0..len {
@@ -1105,7 +1246,8 @@ pub unsafe fn import_wkb_zones_from_arrow(
             );
             let n_children = usize::try_from(sch.n_children).context("n_children overflow")?;
 
-            let mut geom_col: Option<(&ArrowArray, &str)> = None;
+            let mut ext_geom_col: Option<(&ArrowArray, &str)> = None;
+            let mut named_geom_col: Option<(&ArrowArray, &str)> = None;
             let mut id_col: Option<(&ArrowArray, &str)> = None;
 
             for ci in 0..n_children {
@@ -1131,15 +1273,18 @@ pub unsafe fn import_wkb_zones_from_arrow(
                 let c_fmt = unsafe { CStr::from_ptr(c_sch.format) }
                     .to_str()
                     .context("Arrow child format is not valid UTF-8")?;
+                let ext_name = unsafe { read_schema_extension_name(c_sch) };
+                let is_geoarrow_wkb =
+                    matches!(ext_name.as_deref(), Some("geoarrow.wkb" | "ogc.wkb"));
 
-                if c_name == "geometry" || c_name == "wkb" {
+                if is_geoarrow_wkb {
                     ensure!(
-                        geom_col.is_none(),
-                        "Arrow Struct contains ambiguous duplicate 'geometry'/'wkb' columns"
+                        ext_geom_col.is_none(),
+                        "Arrow Struct contains ambiguous duplicate GeoArrow WKB geometry columns"
                     );
                     ensure!(
-                        c_fmt == "z" || c_fmt == "Z",
-                        "Arrow geometry column {c_name:?} must be Binary ('z') or LargeBinary ('Z'), got {c_fmt:?}"
+                        matches!(c_fmt, "z" | "Z" | "vz"),
+                        "Arrow GeoArrow WKB column {c_name:?} must be Binary ('z'), LargeBinary ('Z'), or BinaryView ('vz'), got {c_fmt:?}"
                     );
                     ensure!(
                         c_arr.offset >= 0
@@ -1147,14 +1292,30 @@ pub unsafe fn import_wkb_zones_from_arrow(
                                 >= (top_offset as i128) + (len as i128),
                         "Arrow geometry child length is shorter than parent Struct slice"
                     );
-                    geom_col = Some((c_arr, c_fmt));
+                    ext_geom_col = Some((c_arr, c_fmt));
+                } else if matches!(c_name, "geometry" | "geom" | "wkb_geometry" | "wkb") {
+                    ensure!(
+                        named_geom_col.is_none(),
+                        "Arrow Struct contains ambiguous duplicate geometry columns"
+                    );
+                    ensure!(
+                        matches!(c_fmt, "z" | "Z" | "vz"),
+                        "Arrow geometry column {c_name:?} must be Binary ('z'), LargeBinary ('Z'), or BinaryView ('vz'), got {c_fmt:?}"
+                    );
+                    ensure!(
+                        c_arr.offset >= 0
+                            && (c_arr.length as i128) + (c_arr.offset as i128)
+                                >= (top_offset as i128) + (len as i128),
+                        "Arrow geometry child length is shorter than parent Struct slice"
+                    );
+                    named_geom_col = Some((c_arr, c_fmt));
                 } else if c_name == "id" {
                     ensure!(
                         id_col.is_none(),
                         "Arrow Struct contains duplicate 'id' columns"
                     );
                     ensure!(
-                        matches!(c_fmt, "u" | "U" | "l" | "i" | "L" | "I"),
+                        matches!(c_fmt, "u" | "U" | "vu" | "l" | "i" | "L" | "I"),
                         "unsupported Arrow id column format {c_fmt:?}"
                     );
                     ensure!(
@@ -1167,9 +1328,9 @@ pub unsafe fn import_wkb_zones_from_arrow(
                 }
             }
 
-            let (g_arr, g_fmt) = geom_col.ok_or_else(|| {
+            let (g_arr, g_fmt) = ext_geom_col.or(named_geom_col).ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Arrow Struct ('+s') must contain a 'geometry' or 'wkb' Binary ('z'/'Z') column"
+                    "Arrow Struct ('+s') must contain a geoarrow.wkb or 'geometry'/'geom'/'wkb' Binary ('z'/'Z'/'vz') column"
                 )
             })?;
             let g_child_off =
@@ -1212,7 +1373,9 @@ pub unsafe fn import_wkb_zones_from_arrow(
             Ok(out)
         }
         other => {
-            bail!("unsupported Arrow geometry schema format {other:?} (expected 'z', 'Z', or '+s')")
+            bail!(
+                "unsupported Arrow geometry schema format {other:?} (expected 'z', 'Z', 'vz', or '+s')"
+            )
         }
     }
 }
@@ -1635,6 +1798,138 @@ mod tests {
             release_arrow_array(&mut null_arr);
             release_arrow_schema(&mut null_sch);
         }
+
+        assert_eq!(LIVE_SCHEMA_NODES.load(Ordering::Acquire), base_s);
+        assert_eq!(LIVE_ARRAY_NODES.load(Ordering::Acquire), base_a);
+    }
+
+    fn build_view_arrow(
+        format: &str,
+        name: &str,
+        items: &[Option<&[u8]>],
+    ) -> (ArrowArray, ArrowSchema) {
+        let n = items.len();
+        let mut bitmap_buf = AlignedBuffer::zeroed(n.div_ceil(8));
+        let mut views_buf = AlignedBuffer::zeroed(n * 16);
+        let mut variadic_data = Vec::new();
+        let mut null_count = 0usize;
+
+        for (i, item) in items.iter().enumerate() {
+            let slot = &mut views_buf.as_mut_bytes()[i * 16..(i + 1) * 16];
+            match item {
+                Some(bytes) => {
+                    bitmap_buf.as_mut_bytes()[i / 8] |= 1u8 << (i % 8);
+                    slot[0..4].copy_from_slice(&(bytes.len() as i32).to_le_bytes());
+                    if bytes.len() <= 12 {
+                        slot[4..4 + bytes.len()].copy_from_slice(bytes);
+                    } else {
+                        let off = variadic_data.len() as i32;
+                        slot[4..8].copy_from_slice(&bytes[0..4]);
+                        slot[8..12].copy_from_slice(&0i32.to_le_bytes());
+                        slot[12..16].copy_from_slice(&off.to_le_bytes());
+                        variadic_data.extend_from_slice(bytes);
+                    }
+                }
+                None => {
+                    null_count += 1;
+                }
+            }
+        }
+        let mut var_buf = AlignedBuffer::zeroed(variadic_data.len());
+        var_buf.as_mut_bytes().copy_from_slice(&variadic_data);
+        let mut sizes_buf = AlignedBuffer::zeroed(8);
+        sizes_buf
+            .as_mut_bytes()
+            .copy_from_slice(&(variadic_data.len() as i64).to_le_bytes());
+        let valid_ptr = if null_count == 0 {
+            ptr::null()
+        } else {
+            bitmap_buf.as_ptr()
+        };
+        let arr = build_array_node(
+            n,
+            null_count,
+            vec![
+                valid_ptr,
+                views_buf.as_ptr(),
+                var_buf.as_ptr(),
+                sizes_buf.as_ptr(),
+            ],
+            vec![bitmap_buf, views_buf, var_buf, sizes_buf],
+            vec![],
+        );
+        let sch = build_schema_node(format, name, ARROW_FLAG_NULLABLE, vec![]).unwrap();
+        (arr, sch)
+    }
+
+    #[test]
+    fn binary_view_utf8_view_and_geoarrow_extension_metadata() {
+        let _guard = LEAK_COUNTER_LOCK.lock().unwrap();
+        let base_s = LIVE_SCHEMA_NODES.load(Ordering::Acquire);
+        let base_a = LIVE_ARRAY_NODES.load(Ordering::Acquire);
+
+        let wkb0 = make_rect_wkb(0.0, 0.0, 4.0, 4.0);
+        let wkb1 = make_rect_wkb(4.0, 0.0, 8.0, 4.0);
+
+        // 1. Direct BinaryView ("vz") in borrow_wkb_array (with null + out-of-line >12B WKB)
+        let (mut bv_arr, mut bv_sch) =
+            build_view_arrow("vz", "geom", &[Some(&wkb0), None, Some(&wkb1)]);
+        {
+            use crate::zonal::Zones;
+            let borrowed = unsafe { borrow_wkb_array(&bv_arr, &bv_sch) }.unwrap();
+            assert_eq!(borrowed.len(), 3);
+            let mut shape = crate::shape::Shape::default();
+            let cancel = AtomicBool::new(false);
+            assert!(borrowed.read(0, &mut shape, &cancel).unwrap());
+            assert!(!borrowed.read(1, &mut shape, &cancel).unwrap());
+            assert!(borrowed.read(2, &mut shape, &cancel).unwrap());
+        }
+        unsafe {
+            release_arrow_array(&mut bv_arr);
+            release_arrow_schema(&mut bv_sch);
+        }
+
+        // 2. Struct ("+s") with Utf8View ("vu") IDs (both inline <=12B and out-of-line >12B) +
+        //    BinaryView ("vz") WKB column carrying ARROW:extension:name = geoarrow.wkb!
+        let (id_arr, id_sch) = build_view_arrow(
+            "vu",
+            "id",
+            &[
+                Some(b"short_id"),
+                Some(b"a_much_longer_out_of_line_zone_identifier"),
+            ],
+        );
+        let (geom_arr, mut geom_sch) =
+            build_view_arrow("vz", "area_poly", &[Some(&wkb0), Some(&wkb1)]);
+        // Attach Arrow C Data Interface binary metadata: ARROW:extension:name = geoarrow.wkb
+        let mut ext_md = Vec::new();
+        ext_md.extend_from_slice(&1i32.to_ne_bytes());
+        let k = b"ARROW:extension:name";
+        let v = b"geoarrow.wkb";
+        ext_md.extend_from_slice(&(k.len() as i32).to_ne_bytes());
+        ext_md.extend_from_slice(k);
+        ext_md.extend_from_slice(&(v.len() as i32).to_ne_bytes());
+        ext_md.extend_from_slice(v);
+        geom_sch.metadata = ext_md.as_ptr().cast::<c_char>();
+
+        let mut struct_arr =
+            build_array_node(2, 0, vec![ptr::null()], vec![], vec![id_arr, geom_arr]);
+        let mut struct_sch = build_schema_node("+s", "", 0, vec![id_sch, geom_sch]).unwrap();
+        let imported =
+            unsafe { import_wkb_zones_from_arrow(&struct_arr, &struct_sch, "p_", 16) }.unwrap();
+        assert_eq!(imported.len(), 2);
+        assert_eq!(imported[0], ("short_id".to_owned(), wkb0));
+        assert_eq!(
+            imported[1],
+            ("a_much_longer_out_of_line_zone_identifier".to_owned(), wkb1)
+        );
+        unsafe {
+            // Clear borrowed metadata pointer before releasing.
+            (*(*struct_sch.children.add(1))).metadata = ptr::null();
+            release_arrow_array(&mut struct_arr);
+            release_arrow_schema(&mut struct_sch);
+        }
+        drop(ext_md);
 
         assert_eq!(LIVE_SCHEMA_NODES.load(Ordering::Acquire), base_s);
         assert_eq!(LIVE_ARRAY_NODES.load(Ordering::Acquire), base_a);

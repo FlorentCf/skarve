@@ -4,6 +4,7 @@ tests/test_buckets.py
 tests/test_climate_data.py
 tests/test_columnar_output.py
 tests/test_command.py
+tests/test_duckdb_interop.py
 tests/test_exact_quantiles.py
 tests/test_forked_processes.py
 tests/test_header_cache.py

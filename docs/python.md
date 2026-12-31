@@ -74,3 +74,12 @@ gdf = skarve.query_geoparquet(
 ```
 
 See [GeoParquet Examples](geoparquet-examples.md) and [`examples/geoparquet_workflow.py`](../examples/geoparquet_workflow.py).
+
+## DuckDB 1.5+ / 2.0+ & GeoArrow Interoperability
+
+Pass a DuckDB relation (`DuckDBPyRelation`), `pyarrow.Table`, `RecordBatch`, or
+`RecordBatchReader` directly into `zonal_stats`, `prepare_zones`, or `cleave_arrow`
+with zero temporary files and full `geoarrow.wkb` CRS preservation on round-trip
+back into DuckDB (`output="arrow"`, works with or without `LOAD spatial`). See
+[DuckDB Interoperability](duckdb-interop.md) and
+[`examples/duckdb_workflow.py`](../examples/duckdb_workflow.py).

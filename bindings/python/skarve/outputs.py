@@ -261,8 +261,20 @@ def _arrow(result, zones):
     import pyarrow as pa
 
     batch = pa.RecordBatch._import_from_c(result.array_address, result.schema_address)
-    columns = {name: _arrow_column(values) for name, values in zones.columns.items()}
-    return pa.table({**columns, **dict(zip(batch.schema.names, batch.columns))})
+    saved_fields = getattr(zones, "arrow_fields", None) or {}
+    arrays, fields = [], []
+    for name, values in zones.columns.items():
+        col = _arrow_column(values)
+        arrays.append(col)
+        field = saved_fields.get(name)
+        if field is not None and field.type == col.type:
+            fields.append(field)
+        else:
+            fields.append(pa.field(name, col.type))
+    for field, col in zip(batch.schema, batch.columns):
+        arrays.append(col)
+        fields.append(field)
+    return pa.Table.from_arrays(arrays, schema=pa.schema(fields))
 
 
 def _polars(result, zones):

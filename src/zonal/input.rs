@@ -51,12 +51,24 @@ impl Offsets<'_> {
     }
 }
 
+/// Storage layout behind a borrowed Arrow WKB array (`binary`, `large_binary`, or `binary_view`).
+#[derive(Clone, Debug)]
+enum WkbStorage<'a> {
+    Offsets {
+        data: &'a [u8],
+        /// One more than there are zones.
+        offsets: Offsets<'a>,
+    },
+    Views {
+        views: &'a [[u8; 16]],
+        variadic: Vec<&'a [u8]>,
+    },
+}
+
 /// An Arrow array of WKB geometries, which is what GeoPandas, GeoParquet and DuckDB use.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct WkbArray<'a> {
-    data: &'a [u8],
-    /// One more than there are zones.
-    offsets: Offsets<'a>,
+    storage: WkbStorage<'a>,
     /// One bit per zone, from the given bit on. A zero marks a missing geometry.
     present: Option<(&'a [u8], usize)>,
 }
@@ -77,8 +89,27 @@ impl<'a> WkbArray<'a> {
             "the validity bitmap of the zones is too short"
         );
         Ok(Self {
-            data,
-            offsets,
+            storage: WkbStorage::Offsets { data, offsets },
+            present,
+        })
+    }
+
+    pub fn from_views(
+        views: &'a [[u8; 16]],
+        variadic: Vec<&'a [u8]>,
+        present: Option<(&'a [u8], usize)>,
+    ) -> Result<Self> {
+        let count = views.len();
+        ensure!(
+            present.is_none_or(|(bits, first)| {
+                first
+                    .checked_add(count)
+                    .is_some_and(|n| n.div_ceil(8) <= bits.len())
+            }),
+            "the validity bitmap of the zones is too short"
+        );
+        Ok(Self {
+            storage: WkbStorage::Views { views, variadic },
             present,
         })
     }
@@ -86,7 +117,10 @@ impl<'a> WkbArray<'a> {
 
 impl Zones for WkbArray<'_> {
     fn len(&self) -> usize {
-        self.offsets.len().saturating_sub(1)
+        match &self.storage {
+            WkbStorage::Offsets { offsets, .. } => offsets.len().saturating_sub(1),
+            WkbStorage::Views { views, .. } => views.len(),
+        }
     }
 
     fn read(&self, index: usize, shape: &mut Shape, cancel: &AtomicBool) -> Result<bool> {
@@ -97,12 +131,40 @@ impl Zones for WkbArray<'_> {
                 return Ok(false);
             }
         }
-        let bytes = self
-            .offsets
-            .at(index)
-            .zip(self.offsets.at(index + 1))
-            .and_then(|(from, to)| self.data.get(from..to))
-            .ok_or_else(|| anyhow::anyhow!("a zone lies outside the WKB buffer"))?;
+        let bytes = match &self.storage {
+            WkbStorage::Offsets { data, offsets } => offsets
+                .at(index)
+                .zip(offsets.at(index + 1))
+                .and_then(|(from, to)| data.get(from..to))
+                .ok_or_else(|| anyhow::anyhow!("a zone lies outside the WKB buffer"))?,
+            WkbStorage::Views { views, variadic } => {
+                let view = views
+                    .get(index)
+                    .ok_or_else(|| anyhow::anyhow!("a zone lies outside the WKB view buffer"))?;
+                let len = i32::from_le_bytes(view[0..4].try_into().unwrap());
+                let len = usize::try_from(len)
+                    .map_err(|_| anyhow::anyhow!("negative Arrow BinaryView length"))?;
+                if len <= 12 {
+                    &view[4..4 + len]
+                } else {
+                    let buf_idx = i32::from_le_bytes(view[8..12].try_into().unwrap());
+                    let buf_off = i32::from_le_bytes(view[12..16].try_into().unwrap());
+                    let buf_idx = usize::try_from(buf_idx)
+                        .map_err(|_| anyhow::anyhow!("negative Arrow BinaryView buffer index"))?;
+                    let buf_off = usize::try_from(buf_off)
+                        .map_err(|_| anyhow::anyhow!("negative Arrow BinaryView buffer offset"))?;
+                    let end = buf_off
+                        .checked_add(len)
+                        .ok_or_else(|| anyhow::anyhow!("Arrow BinaryView offset overflow"))?;
+                    variadic
+                        .get(buf_idx)
+                        .and_then(|buf| buf.get(buf_off..end))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("a zone lies outside the WKB variadic buffer")
+                        })?
+                }
+            }
+        };
         if bytes.is_empty() {
             return Ok(false);
         }
