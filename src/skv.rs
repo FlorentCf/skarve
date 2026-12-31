@@ -1208,6 +1208,20 @@ struct ReaderState {
     scans: usize,
     exhaustive_ordered_verify: bool,
 }
+impl Drop for ReaderState {
+    fn drop(&mut self) {
+        if self.pages.is_empty() {
+            return;
+        }
+        let batch: Vec<Vec<u8>> = self
+            .pages
+            .drain(..)
+            .map(|(_, buf)| buf)
+            .filter(|buf| buf.capacity() > 0)
+            .collect();
+        recycle_skv_band_buffers(batch);
+    }
+}
 impl ReaderState {
     fn begin_query(&mut self) {
         self.earlier_reads = self.metrics.logical_reads;
@@ -1286,6 +1300,126 @@ fn pending_range_fits(
         && length.saturating_add(u32_at(&next.record, 8) as usize) <= limit
         && count + members <= 256
 }
+/// Process-wide bounded freelist of warm decoded SKV band buffers.
+///
+/// Ephemeral `SkvSource` handles (such as single `zonal_stats` calls run on worker threads
+/// like Python's `skarve-call` or Rayon workers) allocate several MiB of decoded band chunks
+/// from non-main allocator arenas and drop them all at once when the call completes. Returning
+/// `4–8 MiB` directly to a glibc non-main arena triggers `heap_trim() -> madvise(MADV_DONTNEED)`
+/// whenever no live allocation pins the top of the sub-heap, creating bimodal minor-page-fault
+/// swings on identical inputs. Recycling those buffers in a small `PerProcess` pool (capped at
+/// the scale of one `SkvTileCache` plus in-flight worker bands, lazily grown only to what callers
+/// actually decode) keeps warm pages mapped across calls without raising peak RSS or leaking
+/// mutex state across `fork()`.
+const SKV_BAND_POOL_BYTES: usize = 12 << 20;
+const SKV_BAND_POOL_MAX_BUFFERS: usize = 512;
+const SKV_BAND_POOL_MAX_ITEM_BYTES: usize = 4 << 20;
+
+#[derive(Default)]
+struct SkvBandBufferPool {
+    buffers: VecDeque<Vec<u8>>,
+    total_capacity: usize,
+}
+
+impl SkvBandBufferPool {
+    fn take(&mut self, min_cap: usize, max_cap: usize) -> Option<Vec<u8>> {
+        let mut best_idx = None;
+        let mut best_cap = usize::MAX;
+        for (idx, buf) in self.buffers.iter().enumerate().rev() {
+            let cap = buf.capacity();
+            if cap == min_cap {
+                best_idx = Some(idx);
+                break;
+            }
+            if cap >= min_cap && cap <= max_cap && cap < best_cap {
+                best_idx = Some(idx);
+                best_cap = cap;
+            }
+        }
+        let idx = best_idx?;
+        let buf = self.buffers.remove(idx)?;
+        self.total_capacity = self.total_capacity.saturating_sub(buf.capacity());
+        Some(buf)
+    }
+
+    fn put(&mut self, buf: Vec<u8>) {
+        let cap = buf.capacity();
+        if cap == 0 || cap > SKV_BAND_POOL_MAX_ITEM_BYTES {
+            return;
+        }
+        while self.total_capacity.saturating_add(cap) > SKV_BAND_POOL_BYTES
+            || self.buffers.len() >= SKV_BAND_POOL_MAX_BUFFERS
+        {
+            let Some(evicted) = self.buffers.pop_front() else {
+                break;
+            };
+            self.total_capacity = self.total_capacity.saturating_sub(evicted.capacity());
+        }
+        if self.total_capacity.saturating_add(cap) <= SKV_BAND_POOL_BYTES {
+            self.total_capacity += cap;
+            self.buffers.push_back(buf);
+        }
+    }
+}
+
+static SKV_BAND_POOL: crate::per_process::PerProcess<Mutex<SkvBandBufferPool>> =
+    crate::per_process::PerProcess::new();
+
+fn take_skv_band_buffer(min_cap: usize, max_cap: usize) -> Vec<u8> {
+    let mut pool = SKV_BAND_POOL
+        .get()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    pool.take(min_cap, max_cap)
+        .unwrap_or_else(|| Vec::with_capacity(min_cap))
+}
+
+fn take_or_recycle_tl_band_buffer(
+    recycled: &mut Vec<u8>,
+    min_cap: usize,
+    max_cap: usize,
+) -> Vec<u8> {
+    let cap = recycled.capacity();
+    if cap >= min_cap && cap <= max_cap {
+        return std::mem::take(recycled);
+    }
+    let leftover = std::mem::take(recycled);
+    let mut pool = SKV_BAND_POOL
+        .get()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if leftover.capacity() > 0 {
+        pool.put(leftover);
+    }
+    pool.take(min_cap, max_cap)
+        .unwrap_or_else(|| Vec::with_capacity(min_cap))
+}
+
+fn recycle_skv_band_buffer(buf: Vec<u8>) {
+    let cap = buf.capacity();
+    if cap == 0 || cap > SKV_BAND_POOL_MAX_ITEM_BYTES {
+        return;
+    }
+    let mut pool = SKV_BAND_POOL
+        .get()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    pool.put(buf);
+}
+
+fn recycle_skv_band_buffers(batch: Vec<Vec<u8>>) {
+    if batch.is_empty() {
+        return;
+    }
+    let mut pool = SKV_BAND_POOL
+        .get()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    for buf in batch {
+        pool.put(buf);
+    }
+}
+
 struct SkvDecodedBand {
     /// Contiguous `[samples_le (sample_bytes), mask (cells)]`.
     data: Vec<u8>,
@@ -1293,11 +1427,38 @@ struct SkvDecodedBand {
     has_mask: bool,
 }
 
+impl Drop for SkvDecodedBand {
+    fn drop(&mut self) {
+        let buf = std::mem::take(&mut self.data);
+        if buf.capacity() > 0 {
+            recycle_skv_band_buffer(buf);
+        }
+    }
+}
+
 #[derive(Default)]
 struct SkvTileCache {
     entries: VecDeque<(usize, Arc<SkvDecodedBand>)>,
     resident_bytes: usize,
     in_flight: HashSet<usize>,
+}
+
+impl Drop for SkvTileCache {
+    fn drop(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let mut batch = Vec::with_capacity(self.entries.len());
+        for (_, band) in self.entries.drain(..) {
+            if let Ok(mut inner) = Arc::try_unwrap(band) {
+                let buf = std::mem::take(&mut inner.data);
+                if buf.capacity() > 0 {
+                    batch.push(buf);
+                }
+            }
+        }
+        recycle_skv_band_buffers(batch);
+    }
 }
 
 impl SkvTileCache {
@@ -1320,17 +1481,17 @@ impl SkvTileCache {
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == id) {
             let old = self.entries.remove(pos).unwrap();
             self.resident_bytes = self.resident_bytes.saturating_sub(old.1.data.len() + 64);
-            if let Ok(inner) = Arc::try_unwrap(old.1) {
-                recycled = Some(inner.data);
+            if let Ok(mut inner) = Arc::try_unwrap(old.1) {
+                recycled = Some(std::mem::take(&mut inner.data));
             }
         }
         while self.resident_bytes + charge > limit || self.entries.len() >= Self::MAX_ENTRIES {
             if let Some(old) = self.entries.pop_front() {
                 self.resident_bytes = self.resident_bytes.saturating_sub(old.1.data.len() + 64);
                 if recycled.is_none()
-                    && let Ok(inner) = Arc::try_unwrap(old.1)
+                    && let Ok(mut inner) = Arc::try_unwrap(old.1)
                 {
-                    recycled = Some(inner.data);
+                    recycled = Some(std::mem::take(&mut inner.data));
                 }
             } else {
                 break;
@@ -1742,12 +1903,8 @@ impl SkvSource {
                     hash.as_bytes() == &rec[32..64],
                     "SKV payload checksum mismatch"
                 );
-                let mut decoded = std::mem::take(recycled);
-                if decoded.capacity() > expected.saturating_mul(2) {
-                    decoded = Vec::new();
-                }
-                let (has_mask, ctx_peak) = if is_delta && (scalar == 2 || scalar == 4) {
-                    TL_DELTA_SCRATCH.with(|dcell| -> Result<(bool, usize)> {
+                let (decoded, has_mask, ctx_peak) = if is_delta && (scalar == 2 || scalar == 4) {
+                    TL_DELTA_SCRATCH.with(|dcell| -> Result<(Vec<u8>, bool, usize)> {
                         let mut raw_buf = dcell.borrow_mut();
                         let peak =
                             decode_report_into(encoded, codec, expected, &mut raw_buf, cancel)?;
@@ -1762,6 +1919,11 @@ impl SkvSource {
                         );
                         let has_mask = !all_mask_nonzero(&raw_buf[sample_bytes..]);
                         let store_len = if has_mask { expected } else { sample_bytes };
+                        let mut decoded = take_or_recycle_tl_band_buffer(
+                            recycled,
+                            store_len,
+                            store_len.saturating_mul(2),
+                        );
                         if decoded.len() != store_len {
                             decoded.resize(store_len, 0);
                         }
@@ -1794,9 +1956,14 @@ impl SkvSource {
                             decoded[sample_bytes..].copy_from_slice(&raw_buf[sample_bytes..]);
                         }
                         check_cancel(cancel)?;
-                        Ok((has_mask, peak))
+                        Ok((decoded, has_mask, peak))
                     })?
                 } else {
+                    let mut decoded = take_or_recycle_tl_band_buffer(
+                        recycled,
+                        expected,
+                        expected.saturating_mul(2),
+                    );
                     let peak = decode_report_into(encoded, codec, expected, &mut decoded, cancel)?;
                     if is_delta {
                         byte_delta(&mut decoded, sample_bytes, w, h, scalar, true, cancel)?;
@@ -1805,7 +1972,7 @@ impl SkvSource {
                     if !has_mask {
                         decoded.truncate(sample_bytes);
                     }
-                    (has_mask, peak)
+                    (decoded, has_mask, peak)
                 };
                 Ok((decoded, has_mask, ctx_peak))
             })?;
@@ -1836,9 +2003,11 @@ impl SkvSource {
             drop(cache);
             self.tile_cache_notify.notify_all();
             if let Some(evicted) = evicted {
-                TL_SKV_IO_SCRATCH.with(|cell| {
-                    cell.borrow_mut().1 = evicted;
-                });
+                let displaced = TL_SKV_IO_SCRATCH
+                    .with(|cell| std::mem::replace(&mut cell.borrow_mut().1, evicted));
+                if displaced.capacity() > 0 {
+                    recycle_skv_band_buffer(displaced);
+                }
             }
         }
         Ok((arc, true, rms))
@@ -1890,13 +2059,22 @@ impl SkvSource {
             state.metrics.directory_pages_prefetched += count - 1;
             for (i, page) in bytes.chunks_exact(PAGE).enumerate() {
                 let fetched = first + i;
-                if let Some(position) = state.pages.iter().position(|(n, _)| *n == fetched) {
-                    state.pages.remove(position);
-                } else if state.pages.len() == PAGE_CACHE {
-                    state.pages.pop_front();
-                    state.metrics.page_cache_evictions += 1;
-                }
-                state.pages.push_back((fetched, page.to_vec()));
+                let mut buf =
+                    if let Some(position) = state.pages.iter().position(|(n, _)| *n == fetched) {
+                        state
+                            .pages
+                            .remove(position)
+                            .expect("checked page position")
+                            .1
+                    } else if state.pages.len() == PAGE_CACHE {
+                        state.metrics.page_cache_evictions += 1;
+                        state.pages.pop_front().expect("page cache is non-empty").1
+                    } else {
+                        take_skv_band_buffer(PAGE, PAGE.saturating_mul(2))
+                    };
+                buf.clear();
+                buf.extend_from_slice(page);
+                state.pages.push_back((fetched, buf));
             }
             state.metrics.page_cache_peak_bytes = state
                 .metrics
@@ -1912,7 +2090,9 @@ impl SkvSource {
         let at = 16 + (id % RECORDS_PER_PAGE) * RECORD;
         let bytes: [u8; RECORD] = page.1[at..at + RECORD].try_into()?;
         if state.pages.len() == PAGE_CACHE {
-            state.pages.pop_front();
+            if let Some((_, evicted)) = state.pages.pop_front() {
+                recycle_skv_band_buffer(evicted);
+            }
             state.metrics.page_cache_evictions += 1;
         }
         state.pages.push_back(page);
@@ -3145,29 +3325,47 @@ impl WindowSource for SkvSource {
             .collect();
         visitor(&views)?;
         if is_local && self.header.grouped() && self.tile_cache_cap > 0 {
-            let mut cache = self
-                .tile_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut prepared = Vec::with_capacity(bands.len());
             for (&bi, band_win) in bands.iter().zip(&raw.bands) {
                 let sample_bytes = band_win.samples_le.len();
-                let total = sample_bytes + band_win.mask.len();
-                if total + 64 <= self.tile_cache_cap {
+                let has_mask = !all_mask_nonzero(&band_win.mask);
+                let store_len = if has_mask {
+                    sample_bytes + band_win.mask.len()
+                } else {
+                    sample_bytes
+                };
+                if store_len + 64 <= self.tile_cache_cap {
                     let id = (tile_y * nx + tile_x) * self.header.bands() + self.mapping[bi];
-                    let has_mask = !all_mask_nonzero(&band_win.mask);
-                    let mut data = Vec::with_capacity(total);
+                    let mut data = take_skv_band_buffer(store_len, store_len.saturating_mul(2));
+                    data.clear();
                     data.extend_from_slice(&band_win.samples_le);
-                    data.extend_from_slice(&band_win.mask);
-                    cache.insert(
+                    if has_mask {
+                        data.extend_from_slice(&band_win.mask);
+                    }
+                    prepared.push((
                         id,
                         Arc::new(SkvDecodedBand {
                             data,
                             sample_bytes,
                             has_mask,
                         }),
-                        self.tile_cache_cap,
-                    );
+                    ));
                 }
+            }
+            if !prepared.is_empty() {
+                let mut evicted_batch = Vec::new();
+                {
+                    let mut cache = self
+                        .tile_cache
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    for (id, band) in prepared {
+                        if let Some(evicted) = cache.insert(id, band, self.tile_cache_cap) {
+                            evicted_batch.push(evicted);
+                        }
+                    }
+                }
+                recycle_skv_band_buffers(evicted_batch);
             }
         }
         Ok(Some(metrics))
@@ -7119,5 +7317,184 @@ mod auto_predictor_tests {
             src.visit_native_tile(0, 0, &[0], 16 << 20, &cancel, &mut |_| Ok(()))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn band_buffer_pool_reuses_exact_fit_and_enforces_cap() {
+        let mut pool = SkvBandBufferPool::default();
+        // Empty and oversized buffers are ignored cleanly.
+        pool.put(Vec::new());
+        pool.put(Vec::with_capacity(SKV_BAND_POOL_MAX_ITEM_BYTES + 1));
+        assert_eq!(pool.total_capacity, 0);
+        assert!(pool.buffers.is_empty());
+
+        // Exact-capacity match wins over larger buffered allocations without disturbing them.
+        let mut a = Vec::with_capacity(1024);
+        a.resize(1024, 0xAA);
+        let a_ptr = a.as_ptr();
+        let mut b = Vec::with_capacity(2048);
+        b.resize(2048, 0xBB);
+        let b_ptr = b.as_ptr();
+        pool.put(a);
+        pool.put(b);
+        assert_eq!(pool.total_capacity, 3072);
+
+        let hit_exact = pool.take(1024, 2048).expect("exact match");
+        assert_eq!(hit_exact.as_ptr(), a_ptr);
+        assert_eq!(pool.total_capacity, 2048);
+
+        // Request below max_cap / 2 does not steal an oversized buffer.
+        assert!(pool.take(100, 200).is_none());
+        let hit_fit = pool.take(1500, 3000).expect("bounded best-fit match");
+        assert_eq!(hit_fit.as_ptr(), b_ptr);
+        assert_eq!(pool.total_capacity, 0);
+
+        // Total pooled capacity never exceeds SKV_BAND_POOL_BYTES and evicts oldest entries.
+        let chunk = 1 << 20;
+        for _ in 0..((SKV_BAND_POOL_BYTES / chunk) + 4) {
+            pool.put(Vec::with_capacity(chunk));
+            assert!(pool.total_capacity <= SKV_BAND_POOL_BYTES);
+            assert!(pool.buffers.len() <= SKV_BAND_POOL_MAX_BUFFERS);
+        }
+        assert_eq!(pool.total_capacity, SKV_BAND_POOL_BYTES);
+    }
+
+    #[test]
+    fn ephemeral_skv_readers_recycle_buffers_without_stale_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let (w, h) = (70usize, 70usize);
+        let grid = Grid {
+            width: w,
+            height: h,
+            transform: [0.0, 1.0, 0.0, h as f64, 0.0, -1.0],
+            crs: "EPSG:3857".into(),
+        };
+
+        let build_skv = |name: &str,
+                         scalar: RawScalarType,
+                         samples: Vec<u8>,
+                         mask: Option<Vec<u8>>,
+                         grouped: bool| {
+            let src = MemoryRasterSource::new(
+                grid.clone(),
+                vec![MemoryBandInput {
+                    scalar_type: scalar,
+                    samples_le: MemoryStorage::Owned(Arc::from(samples)),
+                    mask: mask.map(|m| MemoryStorage::Owned(Arc::from(m))),
+                    nodata: None,
+                    scale: 1.0,
+                    offset: 0.0,
+                    unit: None,
+                    description: String::new(),
+                }],
+                false,
+            )
+            .unwrap();
+            let path = dir.path().join(name);
+            let opts = CompileOptions {
+                chunk_edge: 64,
+                payload_layout: if grouped {
+                    "row_group_v1".into()
+                } else {
+                    "band".into()
+                },
+                ..CompileOptions::default()
+            };
+            compile(&src, path.to_str().unwrap(), &opts, &cancel).unwrap();
+            path
+        };
+
+        // File 1 (Float32 delta, masked) -> File 2 (Float32 delta, unmasked, different values)
+        let f32_a: Vec<u8> = (0..(w * h))
+            .flat_map(|i| (1000.0f32 + i as f32).to_le_bytes())
+            .collect();
+        let mask_a: Vec<u8> = (0..(w * h))
+            .map(|i| u8::from(((i / w) + (i % w)) % 5 != 0))
+            .collect();
+        let f32_b: Vec<u8> = (0..(w * h))
+            .flat_map(|i| (-50.0f32 - (i as f32) * 0.25).to_le_bytes())
+            .collect();
+        // File 3 (Byte non-delta, masked) -> File 4 (Byte non-delta, unmasked)
+        let u8_a: Vec<u8> = (0..(w * h)).map(|i| ((i * 13) & 0xFF) as u8).collect();
+        let u8_b: Vec<u8> = (0..(w * h)).map(|i| ((i * 7 + 3) & 0xFF) as u8).collect();
+
+        let p_f32_a = build_skv(
+            "f32_a.skv",
+            RawScalarType::Float32,
+            f32_a.clone(),
+            Some(mask_a.clone()),
+            false,
+        );
+        let p_f32_b = build_skv(
+            "f32_b.skv",
+            RawScalarType::Float32,
+            f32_b.clone(),
+            None,
+            false,
+        );
+        let p_u8_a = build_skv(
+            "u8_a.skv",
+            RawScalarType::Byte,
+            u8_a.clone(),
+            Some(mask_a.clone()),
+            false,
+        );
+        let p_u8_b = build_skv("u8_b.skv", RawScalarType::Byte, u8_b.clone(), None, false);
+        let p_grp = build_skv("grp.skv", RawScalarType::Float32, f32_b.clone(), None, true);
+
+        let verify_all_tiles = |path: &Path,
+                                expected_samples: &[u8],
+                                expected_mask: Option<&[u8]>,
+                                width_bytes: usize| {
+            let spec: SourceSpec = serde_json::from_value(json!({
+                "location": path.to_str().unwrap(),
+                "format": "skv",
+            }))
+            .unwrap();
+            let src = SkvSource::open(&spec, &cancel).unwrap();
+            for ty in 0..2 {
+                for tx in 0..2 {
+                    let x0 = tx * 64;
+                    let y0 = ty * 64;
+                    let tw = (w - x0).min(64);
+                    let th = (h - y0).min(64);
+                    src.visit_native_tile(ty, tx, &[0], 16 << 20, &cancel, &mut |views| {
+                        assert_eq!(views.len(), 1);
+                        let v = &views[0];
+                        assert_eq!((v.width, v.height), (tw, th));
+                        for r in 0..th {
+                            let dst_row = r * tw * width_bytes;
+                            let src_row = ((y0 + r) * w + x0) * width_bytes;
+                            assert_eq!(
+                                &v.samples_le[dst_row..dst_row + tw * width_bytes],
+                                &expected_samples[src_row..src_row + tw * width_bytes]
+                            );
+                            if let Some(m) = expected_mask {
+                                let vm = v.mask.expect("masked tile must expose mask");
+                                assert_eq!(
+                                    &vm[r * tw..(r + 1) * tw],
+                                    &m[(y0 + r) * w + x0..(y0 + r) * w + x0 + tw]
+                                );
+                            } else {
+                                assert!(v.mask.is_none());
+                            }
+                        }
+                        Ok(())
+                    })
+                    .unwrap()
+                    .unwrap();
+                }
+            }
+            drop(src);
+        };
+
+        for _ in 0..3 {
+            verify_all_tiles(&p_f32_a, &f32_a, Some(&mask_a), 4);
+            verify_all_tiles(&p_f32_b, &f32_b, None, 4);
+            verify_all_tiles(&p_u8_a, &u8_a, Some(&mask_a), 1);
+            verify_all_tiles(&p_u8_b, &u8_b, None, 1);
+            verify_all_tiles(&p_grp, &f32_b, None, 4);
+        }
     }
 }

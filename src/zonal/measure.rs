@@ -832,8 +832,79 @@ struct Worker<'a> {
     memory: Memory,
 }
 
+/// Per-thread cap for reusable `Worker` scratch (`Scratch`, `Covered`, `Pixels`, `states`).
+/// Keeping moderate scratch buffers warm eliminates repeated `Vec` doubling and glibc
+/// arena-trim (`brk` / `madvise(MADV_DONTNEED)`) minor page-fault swings across calls.
+const WORKER_SCRATCH_MAX_BYTES: usize = 8 << 20;
+
+#[derive(Default)]
+struct WorkerScratch {
+    scratch: Scratch,
+    covered: Covered,
+    pixels: Pixels,
+    states: Vec<Option<State>>,
+}
+
+thread_local! {
+    static TL_WORKER_SCRATCH: std::cell::RefCell<WorkerScratch> =
+        std::cell::RefCell::new(WorkerScratch::default());
+}
+
+impl WorkerScratch {
+    fn store(
+        &mut self,
+        scratch: Scratch,
+        mut covered: Covered,
+        mut pixels: Pixels,
+        mut states: Vec<Option<State>>,
+    ) {
+        covered.spans.clear();
+        covered.cells.clear();
+        pixels.clear();
+        states.clear();
+
+        let mut budget = WORKER_SCRATCH_MAX_BYTES;
+        let pixels_bytes = pixels.capacity_bytes();
+        if pixels_bytes <= budget {
+            self.pixels = pixels;
+            budget -= pixels_bytes;
+        }
+        let covered_bytes = covered.spans.capacity() * std::mem::size_of::<crate::coverage::Span>()
+            + covered.cells.capacity() * std::mem::size_of::<crate::coverage::Cell>();
+        if covered_bytes <= budget {
+            self.covered = covered;
+            budget -= covered_bytes;
+        }
+        let states_bytes = states.capacity() * std::mem::size_of::<Option<State>>();
+        if states_bytes <= budget {
+            self.states = states;
+            budget -= states_bytes;
+        }
+        let scratch_bytes = scratch.capacity_bytes();
+        if scratch_bytes <= budget {
+            self.scratch = scratch;
+        }
+    }
+}
+
+impl Drop for Worker<'_> {
+    fn drop(&mut self) {
+        let scratch = std::mem::take(&mut self.scratch);
+        let covered = std::mem::take(&mut self.covered);
+        let pixels = std::mem::take(&mut self.pixels);
+        let states = std::mem::take(&mut self.states);
+
+        let _ = TL_WORKER_SCRATCH.try_with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                slot.store(scratch, covered, pixels, states);
+            }
+        });
+    }
+}
+
 impl<'a> Worker<'a> {
     fn new(batch: &'a Batch<'a>, workers: usize) -> Result<Self> {
+        let reused = TL_WORKER_SCRATCH.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
         Ok(Self {
             batch,
             workers,
@@ -842,11 +913,11 @@ impl<'a> Worker<'a> {
             split_block: false,
             reader: Reader::new(batch.engine)?,
             needs: batch.engine.needs.copy(),
-            scratch: Scratch::default(),
-            covered: Covered::default(),
-            pixels: Pixels::default(),
+            scratch: reused.scratch,
+            covered: reused.covered,
+            pixels: reused.pixels,
             open: Vec::new(),
-            states: Vec::new(),
+            states: reused.states,
             bytes: 0,
             classes: Vec::new(),
             memory: Memory::default(),
@@ -1161,5 +1232,56 @@ impl<'a> Worker<'a> {
         self.pixels.clear();
         self.bytes = 0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod worker_scratch_tests {
+    use super::*;
+
+    #[test]
+    fn worker_scratch_clears_and_enforces_byte_cap() {
+        let mut slot = WorkerScratch::default();
+        let mut covered = Covered::default();
+        covered.spans.push(crate::coverage::Span {
+            row: 0,
+            start: 0,
+            end: 4,
+        });
+        covered.cells.push(crate::coverage::Cell {
+            row: 0,
+            col: 4,
+            fraction: 0.5,
+        });
+        let pixels = Pixels::from_parts(
+            Vec::new(),
+            vec![crate::coverage::Span {
+                row: 0,
+                start: 0,
+                end: 4,
+            }],
+            Vec::new(),
+        );
+        let states: Vec<Option<State>> = (0..64).map(|_| None).collect();
+        let states_ptr = states.as_ptr();
+        slot.store(Scratch::default(), covered, pixels, states);
+
+        assert!(slot.covered.spans.is_empty());
+        assert!(slot.covered.cells.is_empty());
+        assert_eq!(slot.pixels.len(), 0);
+        assert!(slot.states.is_empty());
+        assert_eq!(slot.states.as_ptr(), states_ptr);
+
+        // Buffers exceeding WORKER_SCRATCH_MAX_BYTES are dropped instead of retained.
+        let mut huge_slot = WorkerScratch::default();
+        let huge_count = (WORKER_SCRATCH_MAX_BYTES / std::mem::size_of::<Option<State>>()) + 16;
+        let huge_states: Vec<Option<State>> = Vec::with_capacity(huge_count);
+        huge_slot.store(
+            Scratch::default(),
+            Covered::default(),
+            Pixels::default(),
+            huge_states,
+        );
+        assert_eq!(huge_slot.states.capacity(), 0);
     }
 }

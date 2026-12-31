@@ -2553,6 +2553,23 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
+    /// Total heap backing capacity held by this scratch buffer.
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.active.capacity() * std::mem::size_of::<ActiveEdge>()
+            + self.pieces.capacity() * std::mem::size_of::<Piece>()
+            + self.piece_ys.capacity() * std::mem::size_of::<[f64; 2]>()
+            + self.paired_pieces.capacity() * std::mem::size_of::<(Piece, [f64; 2])>()
+            + self.right_of.capacity() * std::mem::size_of::<Dd>()
+            + self.through.capacity() * std::mem::size_of::<Piece>()
+            + self.through_ys.capacity() * std::mem::size_of::<[f64; 2]>()
+            + self.touched.capacity() * std::mem::size_of::<[f64; 2]>()
+            + self.crossings.capacity() * std::mem::size_of::<(f64, f64)>()
+            + self.horiz_segs.capacity() * std::mem::size_of::<[f64; 3]>()
+            + self.active_horiz.capacity() * std::mem::size_of::<[f64; 3]>()
+            + self.ortho_cols.capacity() * std::mem::size_of::<OrthoCol>()
+            + self.ortho_hblur.capacity() * std::mem::size_of::<f64>()
+            + self.active_verts.capacity() * std::mem::size_of::<OrthoVert>()
+    }
     /// Cut all active edges to the rows from `top` to `bottom`.
     #[inline(always)]
     fn cut_edges_mode<const FMA: bool>(

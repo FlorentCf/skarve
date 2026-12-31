@@ -54,6 +54,16 @@ impl Pixels {
             + self.cells.len() * std::mem::size_of::<Cell>()
     }
 
+    pub fn capacity_bytes(&self) -> usize {
+        self.pieces.capacity() * std::mem::size_of::<Piece>()
+            + self.spans.capacity() * std::mem::size_of::<Span>()
+            + self.cells.capacity() * std::mem::size_of::<Cell>()
+            + self.counts.capacity() * std::mem::size_of::<[u32; 2]>()
+            + self.tile_span_pixels.capacity() * std::mem::size_of::<usize>()
+            + self.tile_cell_area.capacity() * std::mem::size_of::<Sum>()
+            + self.tile_bounds.capacity() * std::mem::size_of::<Bounds>()
+    }
+
     /// Append all pieces, spans, and cells from `other`, shifting offsets cleanly.
     pub fn append_from(&mut self, other: &Pixels) -> anyhow::Result<()> {
         let span_off = u32::try_from(self.spans.len())
