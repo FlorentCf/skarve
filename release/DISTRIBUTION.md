@@ -6,8 +6,9 @@
 |---|---|---|
 | Curated Skarve Rust/CLI/Python/Node source and SKV v0 specification | Public Apache-2.0 cross-platform source baseline (Linux, macOS, Windows with GDAL 3.8+) | Public source baseline already established |
 | crates.io | Source-only crate eligible for publication; external consumer and clean install must pass | Registry ownership and authentication required; owner publishes separately |
-| npm/PyPI | Source-only packages compile the included native Rust source on the consumer host | PyPI uses owner-dispatched Trusted Publishing (`publish-pypi-source.yml`); npm published separately by owner |
-| Native Linux wheels/tarballs or container | Exact dynamic runtime inventory and notices retained; no container bundled | Unresolved combined-distribution obligations require appropriate review before public redistribution |
+| npm/PyPI | Source-only packages compile the included native Rust source on the consumer host (`SKARVE_GEOPARQUET=1` opts in to GeoParquet 2.0/1.x; `SKARVE_PURE_RUST=1` omits GDAL and C codecs) | PyPI uses owner-dispatched Trusted Publishing (`publish-pypi-source.yml`); npm published separately by owner |
+| Zero-GDAL prebuilt wheels, npm & CLI (`package_wheel.py`) | Self-contained `--no-default-features --features fast-codecs,geoparquet` (default; `--no-geoparquet` omits GeoParquet), 100% permissive licenses (`Apache-2.0`/`MIT`/`BSD-2/3-Clause`/`Unicode-3.0`), zero GDAL/PROJ/GEOS/GPL/LGPL linkage; notices verified from `third_party/DEPENDENCIES.json` | Owner-dispatched `.github/workflows/build-wheels.yml`; publication controlled separately by owner |
+| Native GDAL-linked Linux wheels/tarballs or container | Exact dynamic runtime inventory and notices retained; no container bundled | Unresolved combined-distribution obligations require appropriate review before public redistribution |
 
 ## Approved source license
 

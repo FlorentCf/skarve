@@ -52,17 +52,22 @@ jobs:
           else
             python scripts/build.py --test
           fi
-      - name: Tests with nothing but Rust, and the wheel without GDAL
+      - name: Tests with nothing but Rust, GeoParquet 2.0, and the wheel without GDAL
         if: matrix.backend == 'native'
         run: |
           cargo test --locked -j 2 --no-default-features --lib --target-dir target/no-gdal
-          python scripts/package_wheel.py --output-dir scratch/prebuilt-wheel --target-dir target/no-gdal --skip-node
+          cargo test --locked -j 2 --no-default-features --features geoparquet --lib geoparquet_io:: --target-dir target/no-gdal-geoparquet
+          cargo test --locked -j 2 --no-default-features --features geoparquet --test geoparquet_integration --target-dir target/no-gdal-geoparquet
+          python scripts/package_wheel.py --output-dir scratch/prebuilt-wheel --target-dir target/no-gdal-geoparquet --skip-node
+          python -m pip install duckdb geoparquet-validator
+          SKARVE_LIBRARY="$(pwd)/target/no-gdal-geoparquet/release/libraster_engine.so" SKARVE_REQUIRE_GEOPARQUET=1 PYTHONPATH=bindings/python python -m pytest -q tests/test_geoparquet.py
+          SKARVE_LIBRARY="$(pwd)/target/no-gdal-geoparquet/release/libraster_engine.so" SKARVE_REQUIRE_GEOPARQUET=1 node --test bindings/node/geoparquet.test.mjs
       # These run everywhere, unlike the other tests in the folder.
       - name: Python tests of sources and results without GDAL
         if: matrix.backend == 'native'
         env:
           PYTHONPATH: bindings/python
-          SKARVE_LIBRARY: ${{ github.workspace }}/target/no-gdal/release/libraster_engine.so
+          SKARVE_LIBRARY: ${{ github.workspace }}/target/no-gdal-geoparquet/release/libraster_engine.so
         run: python -m pytest -q '@tests/portable.txt'
       - name: HTTP transport configuration matrix
         env:
@@ -140,11 +145,13 @@ jobs:
             echo "GDAL_VERSION=3.12.0" >> "$GITHUB_ENV"
           fi
           npm ci --ignore-scripts --prefix bindings/node
-      - name: Build and run Rust tests on macOS
+      - name: Build and run Rust tests on macOS (core + GeoParquet 2.0)
         run: |
           cargo fmt --all --check
           cargo build --locked --release -j 2
           cargo test --locked -j 2
+          cargo test --locked -j 2 --no-default-features --features geoparquet --lib geoparquet_io:: --target-dir target/no-gdal-geoparquet
+          cargo test --locked -j 2 --no-default-features --features geoparquet --test geoparquet_integration --target-dir target/no-gdal-geoparquet
       - name: Smoke test CLI, C ABI, Python and Node bindings on macOS
         run: |
           ./target/release/raster-engine --version
@@ -205,12 +212,16 @@ jobs:
           "PROJ_DATA=$gdalHome\share\proj" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "$gdalHome\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           npm ci --ignore-scripts --prefix bindings/node
-      - name: Build and run Rust tests on Windows
+      - name: Build and run Rust tests on Windows (core + GeoParquet 2.0)
         shell: pwsh
         run: |
           cargo build --locked --release -j 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -j 2 -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -j 2 --no-default-features --features geoparquet --lib geoparquet_io:: --target-dir target/no-gdal-geoparquet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -j 2 --no-default-features --features geoparquet --test geoparquet_integration --target-dir target/no-gdal-geoparquet
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test CLI, Python and Node bindings on Windows
         shell: pwsh

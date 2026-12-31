@@ -18,12 +18,24 @@ use std::{
     time::Instant,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZoneShortcut {
+    #[default]
+    None,
+    Empty,
+    Outside,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Zone {
     pub id: String,
     pub version: String,
     pub geometry: Value,
+    #[serde(skip)]
+    pub wkb: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub shortcut: ZoneShortcut,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +83,7 @@ pub enum WindowPolicy {
     Fixed,
     SourceLayout,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Budget {
     pub working_bytes: usize,
@@ -2614,13 +2626,57 @@ fn compile_one_zone(
     remaining_budget: usize,
     cancel: &AtomicBool,
 ) -> Result<(Vec<((usize, usize), Selection)>, ZoneMeasure, usize, usize)> {
-    let prepared = if spec.crs == grid.crs {
-        std::borrow::Cow::Borrowed(&zone.geometry)
+    match zone.shortcut {
+        ZoneShortcut::Empty => {
+            return Ok((
+                Vec::new(),
+                ZoneMeasure {
+                    selected: 0.0,
+                    area: 0.0,
+                    intersecting: 0,
+                },
+                0,
+                0,
+            ));
+        }
+        ZoneShortcut::Outside => {
+            return Ok((
+                Vec::new(),
+                ZoneMeasure {
+                    selected: 0.0,
+                    area: 1.0,
+                    intersecting: 0,
+                },
+                0,
+                0,
+            ));
+        }
+        ZoneShortcut::None => {}
+    }
+    let plan = if let Some(wkb) = &zone.wkb {
+        coverage::compile_for_batch_wkb(
+            grid,
+            wkb,
+            &spec.crs,
+            spec.reproject,
+            cancel,
+            remaining_budget,
+        )?
     } else {
-        crate::geometry::prepare_geometry(&zone.geometry, &spec.crs, grid, spec.reproject, cancel)?
+        let prepared = if spec.crs == grid.crs {
+            std::borrow::Cow::Borrowed(&zone.geometry)
+        } else {
+            crate::geometry::prepare_geometry(
+                &zone.geometry,
+                &spec.crs,
+                grid,
+                spec.reproject,
+                cancel,
+            )?
             .0
+        };
+        coverage::compile_for_batch(grid, &prepared, &grid.crs, cancel, remaining_budget)?
     };
-    let plan = coverage::compile_for_batch(grid, &prepared, &grid.crs, cancel, remaining_budget)?;
     let temporary = plan.bytes();
     ensure!(
         temporary <= remaining_budget,

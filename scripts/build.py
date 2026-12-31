@@ -45,14 +45,27 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--target', type=Path)
     p.add_argument('--test', action='store_true')
+    p.add_argument('--pure-rust', action='store_true', help='Build without GDAL or C codecs (--no-default-features).')
+    p.add_argument('--geoparquet', action='store_true', help='Enable optional native GeoParquet 2.0/1.x reader, writer, and vector query engine (--features geoparquet).')
     p.add_argument('--exactextract', action='store_true', help='Enable the pinned optional C++ backend; fetch its verified source explicitly with native/exactextract/fetch.py first.')
     a = p.parse_args()
+    if a.pure_rust and a.exactextract:
+        raise SystemExit('--pure-rust cannot be combined with --exactextract (requires GDAL)')
     env = build_env(a.target)
-    features = ['--features', 'exactextract'] if a.exactextract else []
-    subprocess.run(['cargo', 'build', '--locked', '--release', '-j', '2', *features], cwd=ROOT, env=env, check=True)
+    flags = []
+    if a.pure_rust:
+        flags.append('--no-default-features')
+    enabled = []
+    if a.exactextract:
+        enabled.append('exactextract')
+    if a.geoparquet:
+        enabled.append('geoparquet')
+    if enabled:
+        flags.extend(['--features', ','.join(enabled)])
+    subprocess.run(['cargo', 'build', '--locked', '--release', '-j', '2', *flags], cwd=ROOT, env=env, check=True)
     if a.test:
         subprocess.run(['cargo', 'fmt', '--all', '--check'], cwd=ROOT, env=env, check=True)
-        subprocess.run(['cargo', 'test', '--locked', '-j', '2', *features], cwd=ROOT, env=env, check=True)
+        subprocess.run(['cargo', 'test', '--locked', '-j', '2', *flags], cwd=ROOT, env=env, check=True)
 
 if __name__ == '__main__':
     main()

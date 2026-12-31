@@ -163,6 +163,15 @@ def main() -> None:
             {"mean": band["coverage_weighted_mean"], "sum": band["fractional_sum"]},
             {"mean": rows[0]["mean"], "sum": rows[0]["mean"] * rows[0]["count"]},
         )
+        gp_enabled = False
+        try:
+            skarve.inspect_geoparquet(str(Path(folder) / "__missing__.parquet"))
+        except skarve.EngineError as exc:
+            if "built without" in str(exc):
+                raise SystemExit(f"GeoParquet 2.0 feature missing from installed wheel: {exc}")
+            gp_enabled = True
+        if not gp_enabled:
+            raise SystemExit("unexpected inspect_geoparquet success on missing file")
     print(f"Skarve {version} works with Python {sys.version.split()[0]} on {sysconfig.get_platform()}")
 
 

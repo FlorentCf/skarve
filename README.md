@@ -208,7 +208,8 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 | **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`skarve_v05.h`)](include/skarve_v05.h) |
 | **Core Features** | [Statistics of Many Zones](docs/zonal-stats.md) · [How Fast Skarve Is](docs/performance.md) · [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
 | **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Coordinate Systems](docs/coordinate-systems.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
-| **Runnable Examples** | [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
+| **GeoParquet 2.0** | [Audit](docs/geoparquet-audit.md) · [Architecture](docs/geoparquet-architecture.md) · [Benchmarks](docs/geoparquet-benchmarks.md) · [Examples](docs/geoparquet-examples.md) |
+| **Runnable Examples** | [`examples/geoparquet_workflow.py`](examples/geoparquet_workflow.py) · [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
 
 ---
 

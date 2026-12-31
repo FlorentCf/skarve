@@ -161,6 +161,9 @@ export class RasterEngine {
   /** `complete` is false if part of the zone was not measured, and null if part of it lies outside all of the rasters. */
   mergePartials(partials:Record<string,unknown>[],options?:CallOptions):Promise<MeasureResult & {complete:boolean|null;shards_merged:number}>;
   cleaveColumns(job:CleaveJob,options?:CallOptions):Promise<CleaveColumnsResult>;
+  inspectGeoParquet(location:string):Promise<Record<string,unknown>>;
+  cleaveGeoParquet(job:Record<string,unknown>,options?:CallOptions):Promise<Record<string,unknown>>;
+  queryGeoParquet(query:Record<string,unknown>,options?:CallOptions):Promise<Record<string,unknown>>;
   zonalStats(zones:ZonalZonesInput|ZonalPlan,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'columns'}):Promise<ZonalColumnsResult>;
   zonalStats(zones:ZonalZonesInput|ZonalPlan,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output:'geojson'}):Promise<ZonalFeatureCollection>;
   zonalStats(zones:ZonalZonesInput|ZonalPlan,raster:ZonalRasterInput,stats?:string|string[],options?:ZonalStatsOptions & {output?:'records'}):Promise<Record<string,unknown>[]>;

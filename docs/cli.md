@@ -105,3 +105,28 @@ for optional encoding, summaries, supported raw types and resource limits.
 An explicit `--numerical-policy exactextract_rasterio_v030` selects the bounded
 [unscaled Rasterio input contract](exactextract-rasterio.md) for the optional
 backend. The omitted-policy default remains `exactextract_fractional_v030`.
+
+## GeoParquet 2.0 & Standalone Vector Extraction (`--features geoparquet`)
+
+Prebuilt zero-GDAL packages (and source builds with `--features geoparquet`)
+directly inspect, query, and process local or HTTP-range GeoParquet 2.0 and 1.x
+files without intermediate JSON:
+
+```sh
+skarve inspect-geoparquet zones.parquet
+skarve cleave population.tif zones.parquet \
+  --id municipality_id \
+  --passthrough municipality_id,region \
+  --stats sum,mean,min,max,count \
+  --include-geometry \
+  --output enriched.parquet
+skarve query-geoparquet buildings.parquet \
+  --bbox 4.36,50.71,4.41,50.75 \
+  --columns id,class,height \
+  --output brussels_subset.parquet
+```
+
+`--strategy auto` uses budget-aware planning to select `shared_scan` when active
+zones safely fit in `--working-bytes` / `--geometry-bytes` or bounded `streaming`
+with `TileCache` reuse otherwise. `--strategy hybrid_spatial` is **experimental**
+and never selected automatically. See [GeoParquet Examples](geoparquet-examples.md).

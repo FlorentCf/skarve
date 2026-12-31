@@ -2878,6 +2878,70 @@ pub(crate) fn compile_for_batch(
     compile(grid, input, crs, "scanline", cancel, [max_bytes; 2], false)
 }
 
+/// Compile raw 2D/3D WKB/EWKB bytes directly into a batch coverage plan without
+/// intermediate GeoJSON `Value` or hex string allocation, using v0.6.0 exact
+/// validation, opt-in CRS reprojection, longitude wrapping, and exact coverage.
+pub(crate) fn compile_for_batch_wkb(
+    grid: &Grid,
+    wkb: &[u8],
+    src_crs: &str,
+    reproject: bool,
+    cancel: &AtomicBool,
+    max_bytes: usize,
+) -> Result<Plan> {
+    let begin = Instant::now();
+    check_cancel(cancel)?;
+    grid.validate_planar()?;
+    ensure!(
+        !wkb.is_empty() && wkb.len() <= crate::geometry::MAX_WKB_BYTES,
+        "WKB payload must have 1..={} bytes",
+        crate::geometry::MAX_WKB_BYTES
+    );
+    let mut shape = Shape::default();
+    shape.read_wkb(wkb, cancel)?;
+    let fits = |vertices: usize| {
+        ensure!(
+            Zone::bytes(vertices) <= max_bytes,
+            "zone memory budget exceeded: it has {vertices} corners"
+        );
+        Ok(())
+    };
+    fits(shape.points.len())?;
+    let mut checker = Checker::default();
+    if let Err(fault) = checker.check(&shape, cancel)? {
+        bail!("invalid polygon: {fault}");
+    }
+    if src_crs != grid.crs {
+        ensure!(
+            reproject,
+            "query CRS must exactly match source CRS; reprojection is not implicit (pass reproject=true to explicitly reproject)"
+        );
+        let moved = crate::reproject::Reprojector::with(src_crs, grid, |reprojector| {
+            let faults = reprojector.apply(std::slice::from_mut(&mut shape), false, cancel)?;
+            if let Some(fault) = faults.into_iter().flatten().next() {
+                return Err(fault);
+            }
+            Ok(())
+        })?;
+        if moved.is_some() {
+            fits(shape.points.len())?;
+            if let Err(fault) = checker.check(&shape, cancel)? {
+                bail!("invalid polygon: {fault}");
+            }
+        }
+    }
+    if let Some(longitudes) = Longitudes::of(grid) {
+        longitudes.bring(&mut shape, &mut checker, cancel)?;
+        fits(shape.points.len())?;
+    }
+    let mut zone = Zone {
+        world: shape,
+        ..Zone::default()
+    };
+    zone.place_for_scan(grid, max_bytes, cancel)?;
+    compile_zone(grid, zone, "scanline", cancel, max_bytes, false, begin)
+}
+
 fn compile(
     grid: &Grid,
     input: &Value,
@@ -2895,6 +2959,18 @@ fn compile(
         "query CRS must exactly match source CRS; reprojection is not implicit"
     );
     let zone = Zone::read(input, grid, zone_bytes, cancel)?;
+    compile_zone(grid, zone, strategy, cancel, plan_bytes, identify, begin)
+}
+
+fn compile_zone(
+    grid: &Grid,
+    zone: Zone,
+    strategy: &str,
+    cancel: &AtomicBool,
+    plan_bytes: usize,
+    identify: bool,
+    begin: Instant,
+) -> Result<Plan> {
     let (grid_id, identity) = if identify {
         let grid_id = grid.identity();
         let mut hash = blake3::Hasher::new();

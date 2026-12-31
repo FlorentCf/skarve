@@ -1,0 +1,717 @@
+{
+  "environment": {
+    "platform": "Linux-6.18.65-x86_64-with-glibc2.39",
+    "cpu_count": 4,
+    "python": "3.12.16",
+    "skarve_version": "0.5.0",
+    "pyarrow": "27.0.0",
+    "geopandas": "1.2.1",
+    "polars": "2.2.0",
+    "duckdb": "2.0.1",
+    "exactextract": "0.3.0",
+    "rasterio": "1.5.2",
+    "gdal_cli_version": "GDAL 3.8.4, released 2024/02/08",
+    "gdal_raster_zonal_stats_available": false,
+    "gdal_note": "Host has GDAL 3.8.4; `gdal raster zonal-stats` CLI requires GDAL 3.12+ and is unavailable on this runner.",
+    "r_terra_available": false,
+    "r_terra_note": "R / terra is not installed on this runner."
+  },
+  "cold_import_ms": {
+    "skarve": 94.7,
+    "pyarrow": 173.51,
+    "pyarrow.parquet": 195.76,
+    "geopandas": 728.42,
+    "polars": 297.46,
+    "duckdb": 188.14,
+    "exactextract": 136.49,
+    "rasterio": 271.61
+  },
+  "suite_a_synthetic": {
+    "z10k": {
+      "sorted": {
+        "skarve_gp_auto": {
+          "trials": 5,
+          "wall_median_ms": 139.7,
+          "wall_min_ms": 138.07,
+          "wall_max_ms": 168.61,
+          "wall_iqr_ms": 6.03,
+          "cpu_median_ms": 287.38,
+          "strategy_used": "shared_scan",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 0,
+          "peak_tracked_bytes": 290554688,
+          "vector_read_ms": 6.33,
+          "raster_exec_ms": 127.88
+        },
+        "skarve_gp_shared_scan": {
+          "trials": 5,
+          "wall_median_ms": 141.07,
+          "wall_min_ms": 136.46,
+          "wall_max_ms": 151.13,
+          "wall_iqr_ms": 6.7,
+          "cpu_median_ms": 287.75,
+          "strategy_used": "shared_scan",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 0,
+          "peak_tracked_bytes": 290554688,
+          "vector_read_ms": 5.92,
+          "raster_exec_ms": 139.99
+        },
+        "skarve_gp_streaming": {
+          "trials": 5,
+          "wall_median_ms": 252.38,
+          "wall_min_ms": 243.35,
+          "wall_max_ms": 277.95,
+          "wall_iqr_ms": 10.73,
+          "cpu_median_ms": 332.07,
+          "strategy_used": "streaming",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 16,
+          "peak_tracked_bytes": 135835412,
+          "vector_read_ms": 2.62,
+          "raster_exec_ms": 241.49
+        },
+        "skarve_gp_hybrid_spatial": {
+          "trials": 5,
+          "wall_median_ms": 276.71,
+          "wall_min_ms": 251.07,
+          "wall_max_ms": 294.0,
+          "wall_iqr_ms": 28.14,
+          "cpu_median_ms": 349.41,
+          "strategy_used": "hybrid_spatial",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 16,
+          "peak_tracked_bytes": 135835412,
+          "vector_read_ms": 2.9,
+          "raster_exec_ms": 239.86
+        },
+        "skarve_arrow_e2e": {
+          "trials": 5,
+          "wall_median_ms": 173.19,
+          "wall_min_ms": 129.82,
+          "wall_max_ms": 183.42,
+          "wall_iqr_ms": 14.02,
+          "cpu_median_ms": 312.18,
+          "pyarrow_load_median_ms": 18.99,
+          "skarve_exec_median_ms": 154.21
+        },
+        "exactextract_feature-sequential": {
+          "trials": 5,
+          "wall_median_ms": 4811.6,
+          "wall_min_ms": 4753.59,
+          "wall_max_ms": 4879.75,
+          "wall_iqr_ms": 62.19,
+          "cpu_median_ms": 4766.17,
+          "geopandas_load_median_ms": 74.67,
+          "exactextract_exec_median_ms": 4735.5
+        },
+        "exactextract_raster-sequential": {
+          "trials": 5,
+          "wall_median_ms": 1841.74,
+          "wall_min_ms": 1827.89,
+          "wall_max_ms": 1850.16,
+          "wall_iqr_ms": 9.03,
+          "cpu_median_ms": 1842.85,
+          "geopandas_load_median_ms": 73.15,
+          "exactextract_exec_median_ms": 1771.85
+        }
+      },
+      "shuffled": {
+        "skarve_gp_auto": {
+          "trials": 5,
+          "wall_median_ms": 150.37,
+          "wall_min_ms": 145.78,
+          "wall_max_ms": 161.15,
+          "wall_iqr_ms": 2.93,
+          "cpu_median_ms": 303.6,
+          "strategy_used": "shared_scan",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 0,
+          "peak_tracked_bytes": 290572352,
+          "vector_read_ms": 6.01,
+          "raster_exec_ms": 138.69
+        },
+        "skarve_gp_shared_scan": {
+          "trials": 5,
+          "wall_median_ms": 163.32,
+          "wall_min_ms": 151.36,
+          "wall_max_ms": 179.01,
+          "wall_iqr_ms": 4.84,
+          "cpu_median_ms": 335.48,
+          "strategy_used": "shared_scan",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 0,
+          "peak_tracked_bytes": 290572352,
+          "vector_read_ms": 6.22,
+          "raster_exec_ms": 154.4
+        },
+        "skarve_gp_streaming": {
+          "trials": 5,
+          "wall_median_ms": 294.32,
+          "wall_min_ms": 278.66,
+          "wall_max_ms": 295.75,
+          "wall_iqr_ms": 11.92,
+          "cpu_median_ms": 362.61,
+          "strategy_used": "streaming",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 192,
+          "peak_tracked_bytes": 135807476,
+          "vector_read_ms": 2.95,
+          "raster_exec_ms": 282.82
+        },
+        "skarve_gp_hybrid_spatial": {
+          "trials": 5,
+          "wall_median_ms": 273.09,
+          "wall_min_ms": 267.26,
+          "wall_max_ms": 287.33,
+          "wall_iqr_ms": 9.87,
+          "cpu_median_ms": 375.34,
+          "strategy_used": "hybrid_spatial",
+          "adaptive_fallbacks": 0,
+          "windows_read": 64,
+          "cache_hits": 192,
+          "peak_tracked_bytes": 135807476,
+          "vector_read_ms": 2.56,
+          "raster_exec_ms": 267.19
+        },
+        "skarve_arrow_e2e": {
+          "trials": 5,
+          "wall_median_ms": 139.51,
+          "wall_min_ms": 135.89,
+          "wall_max_ms": 146.71,
+          "wall_iqr_ms": 4.1,
+          "cpu_median_ms": 288.66,
+          "pyarrow_load_median_ms": 3.25,
+          "skarve_exec_median_ms": 136.62
+        },
+        "exactextract_feature-sequential": {
+          "trials": 5,
+          "wall_median_ms": 5077.91,
+          "wall_min_ms": 4942.18,
+          "wall_max_ms": 5408.68,
+          "wall_iqr_ms": 291.43,
+          "cpu_median_ms": 4951.74,
+          "geopandas_load_median_ms": 62.13,
+          "exactextract_exec_median_ms": 5009.48
+        },
+        "exactextract_raster-sequential": {
+          "trials": 5,
+          "wall_median_ms": 1943.17,
+          "wall_min_ms": 1890.51,
+          "wall_max_ms": 2051.91,
+          "wall_iqr_ms": 49.36,
+          "cpu_median_ms": 1916.76,
+          "geopandas_load_median_ms": 63.5,
+          "exactextract_exec_median_ms": 1879.67
+        }
+      }
+    },
+    "z100k": {
+      "skarve_gp_auto_t1": {
+        "wall_ms": 1814.25,
+        "cpu_ms": 2123.0,
+        "rows": 100000,
+        "strategy_used": "streaming",
+        "effective_batch_size": 16384,
+        "windows_read": 64,
+        "cache_hits": 48,
+        "peak_tracked_bytes": 387431552,
+        "peak_rss_bytes": 194084864,
+        "vector_read_ms": 33.78,
+        "raster_exec_ms": 1461.75
+      },
+      "skarve_gp_auto_t4": {
+        "wall_ms": 1451.43,
+        "cpu_ms": 2206.28,
+        "rows": 100000,
+        "strategy_used": "streaming",
+        "effective_batch_size": 16384,
+        "windows_read": 64,
+        "cache_hits": 48,
+        "peak_tracked_bytes": 387431552,
+        "peak_rss_bytes": 195256320,
+        "vector_read_ms": 32.19,
+        "raster_exec_ms": 1168.47
+      },
+      "skarve_arrow_e2e_t4": {
+        "wall_ms": 1230.43,
+        "pyarrow_load_ms": 168.59,
+        "skarve_exec_ms": 1023.14,
+        "cpu_ms": 1965.99,
+        "rows": 100000,
+        "peak_rss_bytes": 195919872
+      },
+      "exactextract_feature-sequential": {
+        "wall_ms": 47221.05,
+        "geopandas_load_ms": 327.73,
+        "exactextract_exec_ms": 46893.31,
+        "cpu_ms": 47108.81,
+        "rows": 100000,
+        "peak_rss_bytes": 368418816
+      },
+      "exactextract_raster-sequential": {
+        "wall_ms": 17436.77,
+        "geopandas_load_ms": 223.87,
+        "exactextract_exec_ms": 17212.9,
+        "cpu_ms": 17238.42,
+        "rows": 100000,
+        "peak_rss_bytes": 504750080
+      }
+    },
+    "z1m": {
+      "skarve_gp_auto_1m_t4": {
+        "wall_ms": 10303.47,
+        "cpu_ms": 13292.08,
+        "zones_per_sec": 97054.6,
+        "strategy_used": "streaming",
+        "effective_batch_size": 16384,
+        "output_rows": 1000000,
+        "windows_read": 64,
+        "cache_hits": 486,
+        "peak_tracked_bytes": 376637120,
+        "peak_rss_bytes": 170893312,
+        "vector_read_ms": 257.64,
+        "raster_exec_ms": 7676.34,
+        "write_ms": 1892.19,
+        "output_file_bytes": 51411541
+      }
+    },
+    "correctness": [
+      {
+        "label": "synth_10k_nodata_holes_dupid",
+        "rows_checked": 10000,
+        "max_sum_abs_diff": 0.0003037224742001854,
+        "max_sum_rel_diff": 1.0655138014050766e-08,
+        "max_mean_abs_diff": 6.09367930337612e-07,
+        "passed": true
+      }
+    ]
+  },
+  "suite_b_remote_optimisations": {
+    "remote_50k_file_bytes": 509263,
+    "remote_20k_pages_file_bytes": 303553,
+    "rg50k_unpruned_cold": {
+      "wall_ms": 468.91,
+      "row_groups_pruned": 0,
+      "zones_pruned": 0,
+      "zones_bbox_rejected": 0,
+      "remote_io": {
+        "coalesced_ranges": 9,
+        "data_bytes": 444381,
+        "data_requests": 9,
+        "head_requests": 1,
+        "metadata_bytes": 65536,
+        "metadata_cache_hits": 0,
+        "metadata_requests": 1,
+        "raw_column_chunks": 18
+      },
+      "server_head": 1,
+      "server_get": 10,
+      "server_bytes": 509917
+    },
+    "rg50k_pruned_cold": {
+      "wall_ms": 97.29,
+      "row_groups_pruned": 9,
+      "zones_pruned": 45000,
+      "zones_bbox_rejected": 0,
+      "remote_io": {
+        "coalesced_ranges": 7,
+        "data_bytes": 183172,
+        "data_requests": 7,
+        "head_requests": 1,
+        "metadata_bytes": 65536,
+        "metadata_cache_hits": 0,
+        "metadata_requests": 1,
+        "raw_column_chunks": 10
+      },
+      "server_head": 1,
+      "server_get": 8,
+      "server_bytes": 248708
+    },
+    "rg50k_pruned_warm_footer": {
+      "wall_ms": 90.81,
+      "row_groups_pruned": 9,
+      "zones_pruned": 45000,
+      "zones_bbox_rejected": 0,
+      "remote_io": {
+        "coalesced_ranges": 8,
+        "data_bytes": 194372,
+        "data_requests": 8,
+        "head_requests": 1,
+        "metadata_bytes": 0,
+        "metadata_cache_hits": 1,
+        "metadata_requests": 0,
+        "raw_column_chunks": 11
+      },
+      "server_head": 1,
+      "server_get": 8,
+      "server_bytes": 194372
+    },
+    "pages20k_cleave_no_page_prune": {
+      "wall_ms": 120.99,
+      "pages_total": 0,
+      "pages_pruned": 0,
+      "zones_page_pruned": 0,
+      "zones_bbox_rejected": 17951,
+      "remote_io": {
+        "coalesced_ranges": 1,
+        "data_bytes": 175929,
+        "data_requests": 1,
+        "head_requests": 1,
+        "metadata_bytes": 65536,
+        "metadata_cache_hits": 0,
+        "metadata_requests": 1,
+        "raw_column_chunks": 2
+      },
+      "server_head": 1,
+      "server_get": 2,
+      "server_bytes": 241465
+    },
+    "pages20k_cleave_page_prune": {
+      "wall_ms": 48.83,
+      "pages_total": 10,
+      "pages_pruned": 9,
+      "zones_page_pruned": 16928,
+      "zones_bbox_rejected": 1023,
+      "remote_io": {
+        "coalesced_ranges": 1,
+        "data_bytes": 109198,
+        "data_requests": 1,
+        "head_requests": 1,
+        "metadata_bytes": 65536,
+        "metadata_cache_hits": 0,
+        "metadata_requests": 1,
+        "raw_column_chunks": 14
+      },
+      "server_head": 1,
+      "server_get": 2,
+      "server_bytes": 174734
+    },
+    "pages20k_query_no_page_prune": {
+      "wall_ms": 11.59,
+      "features_matched": 2049,
+      "pages_total": 0,
+      "pages_pruned": 0,
+      "remote_io": {
+        "coalesced_ranges": 1,
+        "data_bytes": 175929,
+        "data_requests": 1,
+        "head_requests": 1,
+        "metadata_bytes": 65536,
+        "metadata_cache_hits": 0,
+        "metadata_requests": 1,
+        "raw_column_chunks": 2
+      },
+      "server_head": 1,
+      "server_get": 2,
+      "server_bytes": 241465
+    },
+    "pages20k_query_page_prune": {
+      "wall_ms": 7.26,
+      "features_matched": 2049,
+      "pages_total": 10,
+      "pages_pruned": 9,
+      "remote_io": {
+        "coalesced_ranges": 1,
+        "data_bytes": 109198,
+        "data_requests": 1,
+        "head_requests": 1,
+        "metadata_bytes": 65536,
+        "metadata_cache_hits": 0,
+        "metadata_requests": 1,
+        "raw_column_chunks": 4
+      },
+      "server_head": 1,
+      "server_get": 2,
+      "server_bytes": 174734
+    }
+  },
+  "suite_c_real_world": {
+    "real_25k_correctness": {
+      "label": "overture_25k_copernicus_dem",
+      "rows_checked": 25000,
+      "max_sum_abs_diff": 8.109343525575241e-06,
+      "max_sum_rel_diff": 1.1384353525658759e-07,
+      "max_mean_abs_diff": 2.89582430923474e-07,
+      "passed": true
+    },
+    "real_25k_brussels": {
+      "skarve_gp_auto": {
+        "trials": 5,
+        "wall_median_ms": 295.63,
+        "wall_min_ms": 280.95,
+        "wall_max_ms": 338.33,
+        "wall_iqr_ms": 13.46,
+        "cpu_median_ms": 432.79,
+        "strategy_used": "streaming",
+        "adaptive_fallbacks": 0,
+        "windows_read": 5,
+        "cache_hits": 3,
+        "peak_tracked_bytes": 180421416,
+        "vector_read_ms": 9.97,
+        "raster_exec_ms": 244.21
+      },
+      "skarve_gp_streaming": {
+        "trials": 5,
+        "wall_median_ms": 288.64,
+        "wall_min_ms": 268.12,
+        "wall_max_ms": 314.4,
+        "wall_iqr_ms": 13.03,
+        "cpu_median_ms": 405.74,
+        "strategy_used": "streaming",
+        "adaptive_fallbacks": 0,
+        "windows_read": 5,
+        "cache_hits": 3,
+        "peak_tracked_bytes": 180421416,
+        "vector_read_ms": 10.3,
+        "raster_exec_ms": 254.49
+      },
+      "skarve_arrow_e2e": {
+        "trials": 5,
+        "wall_median_ms": 271.99,
+        "wall_min_ms": 253.99,
+        "wall_max_ms": 286.11,
+        "wall_iqr_ms": 19.29,
+        "cpu_median_ms": 419.72,
+        "pyarrow_load_median_ms": 21.49,
+        "skarve_exec_median_ms": 248.82
+      },
+      "exactextract_feature-sequential": {
+        "trials": 5,
+        "wall_median_ms": 10242.84,
+        "wall_min_ms": 10146.39,
+        "wall_max_ms": 10303.11,
+        "wall_iqr_ms": 105.97,
+        "cpu_median_ms": 10191.48,
+        "geopandas_load_median_ms": 109.22,
+        "exactextract_exec_median_ms": 10113.64
+      },
+      "exactextract_raster-sequential": {
+        "trials": 5,
+        "wall_median_ms": 4570.98,
+        "wall_min_ms": 4471.66,
+        "wall_max_ms": 4929.05,
+        "wall_iqr_ms": 132.85,
+        "cpu_median_ms": 4559.31,
+        "geopandas_load_median_ms": 96.58,
+        "exactextract_exec_median_ms": 4478.22
+      }
+    },
+    "real_216k_brussels": {
+      "skarve_gp_auto_216k_t4": {
+        "wall_ms": 3494.28,
+        "cpu_ms": 4817.72,
+        "rows": 216106,
+        "strategy_used": "streaming",
+        "effective_batch_size": 16384,
+        "adaptive_fallbacks": 0,
+        "windows_read": 12,
+        "cache_hits": 20,
+        "peak_tracked_bytes": 399583488,
+        "peak_rss_bytes": 199962624,
+        "vector_read_ms": 144.59,
+        "raster_exec_ms": 2738.61
+      },
+      "skarve_arrow_e2e_216k_t4": {
+        "wall_ms": 2456.44,
+        "pyarrow_load_ms": 524.08,
+        "skarve_exec_ms": 1879.89,
+        "cpu_ms": 3637.76,
+        "rows": 216106,
+        "peak_rss_bytes": 393461760
+      },
+      "exactextract_feature-sequential_216k": {
+        "wall_ms": 88239.46,
+        "geopandas_load_ms": 604.97,
+        "exactextract_exec_ms": 87634.5,
+        "cpu_ms": 88126.25,
+        "rows": 216106,
+        "peak_rss_bytes": 557449216
+      },
+      "exactextract_raster-sequential_216k": {
+        "wall_ms": 40254.82,
+        "geopandas_load_ms": 436.8,
+        "exactextract_exec_ms": 39818.01,
+        "cpu_ms": 39979.52,
+        "rows": 216106,
+        "peak_rss_bytes": 884572160
+      }
+    },
+    "live_s3_copernicus_cog_25k": {
+      "wall_ms": 994.93,
+      "rows": 25000,
+      "raster_network_requests": 12,
+      "raster_network_bytes": 5918862,
+      "windows_read": 5,
+      "exact_match_local": true
+    }
+  },
+  "suite_d_standalone_vector": {
+    "overture_216k_v20": {
+      "bbox": {
+        "skarve": {
+          "trials": 5,
+          "wall_median_ms": 58.15,
+          "wall_min_ms": 57.17,
+          "wall_max_ms": 60.58,
+          "wall_iqr_ms": 0.89,
+          "cpu_median_ms": 58.15,
+          "features_matched": 11982,
+          "row_groups_pruned": 8,
+          "pages_total": 0,
+          "pages_pruned": 0
+        },
+        "duckdb_spatial": {
+          "trials": 5,
+          "wall_median_ms": 72.03,
+          "wall_min_ms": 68.81,
+          "wall_max_ms": 93.68,
+          "wall_iqr_ms": 21.36,
+          "cpu_median_ms": 246.11,
+          "features_matched": 11982
+        },
+        "exact_id_parity": true
+      },
+      "concave_polygon": {
+        "skarve": {
+          "trials": 5,
+          "wall_median_ms": 71.49,
+          "wall_min_ms": 68.28,
+          "wall_max_ms": 78.33,
+          "wall_iqr_ms": 3.56,
+          "cpu_median_ms": 73.79,
+          "features_matched": 9272,
+          "row_groups_pruned": 8,
+          "pages_total": 0,
+          "pages_pruned": 0,
+          "features_exact_rejected": 2710
+        },
+        "duckdb_spatial": {
+          "trials": 5,
+          "wall_median_ms": 71.56,
+          "wall_min_ms": 68.97,
+          "wall_max_ms": 73.88,
+          "wall_iqr_ms": 0.69,
+          "cpu_median_ms": 250.72,
+          "features_matched": 9272
+        },
+        "exact_id_parity": true
+      }
+    },
+    "overture_216k_v11_pageidx": {
+      "bbox": {
+        "skarve": {
+          "trials": 5,
+          "wall_median_ms": 30.34,
+          "wall_min_ms": 29.45,
+          "wall_max_ms": 35.1,
+          "wall_iqr_ms": 0.27,
+          "cpu_median_ms": 30.33,
+          "features_matched": 11982,
+          "row_groups_pruned": 9,
+          "pages_total": 48,
+          "pages_pruned": 31
+        },
+        "duckdb_spatial": {
+          "trials": 5,
+          "wall_median_ms": 75.14,
+          "wall_min_ms": 74.38,
+          "wall_max_ms": 92.0,
+          "wall_iqr_ms": 2.25,
+          "cpu_median_ms": 253.75,
+          "features_matched": 11982
+        },
+        "duckdb_spatial_bbox_pushdown": {
+          "trials": 5,
+          "wall_median_ms": 21.62,
+          "wall_min_ms": 21.08,
+          "wall_max_ms": 22.81,
+          "wall_iqr_ms": 0.08,
+          "cpu_median_ms": 49.57,
+          "features_matched": 11982
+        },
+        "exact_id_parity": true
+      },
+      "concave_polygon": {
+        "skarve": {
+          "trials": 5,
+          "wall_median_ms": 35.21,
+          "wall_min_ms": 34.51,
+          "wall_max_ms": 44.92,
+          "wall_iqr_ms": 1.74,
+          "cpu_median_ms": 35.22,
+          "features_matched": 9272,
+          "row_groups_pruned": 9,
+          "pages_total": 48,
+          "pages_pruned": 31,
+          "features_exact_rejected": 2710
+        },
+        "duckdb_spatial": {
+          "trials": 5,
+          "wall_median_ms": 75.68,
+          "wall_min_ms": 73.86,
+          "wall_max_ms": 77.21,
+          "wall_iqr_ms": 1.55,
+          "cpu_median_ms": 254.36,
+          "features_matched": 9272
+        },
+        "duckdb_spatial_bbox_pushdown": {
+          "trials": 5,
+          "wall_median_ms": 22.22,
+          "wall_min_ms": 21.1,
+          "wall_max_ms": 22.99,
+          "wall_iqr_ms": 0.93,
+          "cpu_median_ms": 49.75,
+          "features_matched": 9272
+        },
+        "exact_id_parity": true
+      }
+    },
+    "local_216k_v20_isolated_rss": {
+      "skarve": {
+        "wall_ms": 214.65,
+        "rows": 11982,
+        "peak_rss_bytes": 84328448
+      },
+      "duckdb_spatial": {
+        "wall_ms": 425.24,
+        "rows": 11982,
+        "peak_rss_bytes": 194486272
+      }
+    },
+    "live_s3_overture_605mb_5m_buildings": {
+      "source_file_bytes": 605486587,
+      "source_total_rows": 5010079,
+      "skarve": {
+        "wall_ms": 2544.11,
+        "features_matched": 3854,
+        "row_groups_total": 256,
+        "row_groups_pruned": 254,
+        "pages_total": 0,
+        "pages_pruned": 0,
+        "remote_io": {
+          "coalesced_ranges": 4,
+          "data_bytes": 5148202,
+          "data_requests": 5,
+          "head_requests": 1,
+          "metadata_bytes": 65536,
+          "metadata_cache_hits": 0,
+          "metadata_requests": 1,
+          "raw_column_chunks": 8
+        }
+      },
+      "duckdb_spatial_with_bbox_pushdown": {
+        "wall_ms": 3396.18,
+        "features_matched": 3854
+      },
+      "exact_id_parity": true
+    }
+  }
+}

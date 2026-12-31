@@ -103,6 +103,7 @@ Key files by task:
 - **Sums and products that are certainly not too large or too small**: `src/rounding.rs`
 - **Session resource accounting, C ABI, Rust facade**: `src/session.rs`, `src/api.rs`, `src/lib.rs`, `src/bulk.rs`
 - **The command `skarve`**: `src/cli.rs`. The library has it as `re_main`, which the Python (`cli.py`) and npm (`cli.mjs`) packages call, so that they need no program of their own. `src/bin/skarve.rs` and `src/main.rs` are the programs
+- **Optional native GeoParquet 2.0/1.x zonal stats & standalone spatial vector queries (`--features geoparquet`, enabled in prebuilt wheels)**: `src/geoparquet.rs`, `src/geoparquet_io.rs`, `src/vector_query.rs`
 - **Optional `exactextract` backend**: `src/backend.rs`, `src/exactextract.rs`, `src/exactextract_job.rs`
 
 ## 3. Non-Negotiable Invariants

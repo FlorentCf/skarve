@@ -105,13 +105,14 @@ instead:
 | `SKARVE_GDAL=1` | Stop with an error if there is no GDAL. `npm` also builds if there is a finished package |
 | `SKARVE_GDAL=0` | Build without GDAL, even if there is one |
 | `SKARVE_PURE_RUST=1` | Also build without the C libraries for DEFLATE and ZSTD. Their Rust counterparts are 2 to 5 times as slow. `npm` also builds if there is a finished package |
+| `SKARVE_GEOPARQUET=1` | Include the optional GeoParquet 2.0/1.x engine (`cleave`, `query_geoparquet`, `inspect_geoparquet`; already compiled into finished packages). `npm` also builds if there is a finished package |
 | `CARGO_BUILD_JOBS=8` | Compile up to 8 files at once, instead of 2 |
 
 `cargo install skarve --version 0.6.0 --locked` installs the command `skarve`, also by its older name
-`raster-engine`. It doesn't look for GDAL but expects it. Tell it to build without, or without both:
+`raster-engine`. It doesn't look for GDAL but expects it. Tell it to build without, or add GeoParquet 2.0:
 
 ```sh
-cargo install skarve --version 0.6.0 --locked --no-default-features --features fast-codecs
+cargo install skarve --version 0.6.0 --locked --no-default-features --features fast-codecs,geoparquet
 cargo install skarve --version 0.6.0 --locked --no-default-features
 ```
 

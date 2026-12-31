@@ -60,8 +60,12 @@ def _find_gdal():
 
 def _features():
     """What to build: the options for Cargo, and the version of GDAL that its bindings know."""
+    extra = ["geoparquet"] if _asked("SKARVE_GEOPARQUET") else []
     if _asked("SKARVE_PURE_RUST"):
-        return ["--no-default-features"], None
+        opts = ["--no-default-features"]
+        if extra:
+            opts.extend(["--features", ",".join(extra)])
+        return opts, None
     version = None if _asked("SKARVE_GDAL") is False else _find_gdal()
     numbers = version and tuple(int(n) for n in re.findall(r"\d+", version)[:2])
     if version is None or numbers and numbers < (3, 8):
@@ -72,9 +76,10 @@ def _features():
                 "libgdal-dev (Linux) or gdal (Homebrew), or build without SKARVE_GDAL=1."
             )
         print("Skarve is built without GDAL.", file=sys.stderr)
-        return ["--no-default-features", "--features", "fast-codecs"], None
+        return ["--no-default-features", "--features", ",".join(["fast-codecs", *extra])], None
     # The bindings for the last version they know also work with later ones.
-    return [], "3.12.0" if numbers and numbers > (3, 12) else None
+    opts = ["--features", ",".join(extra)] if extra else []
+    return opts, "3.12.0" if numbers and numbers > (3, 12) else None
 
 
 class BuildWithNative(build_py):

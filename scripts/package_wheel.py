@@ -34,9 +34,13 @@ import npm_packages
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# No GDAL, but the fast decoders for DEFLATE and ZSTD, which are C libraries.
-FEATURES = ("--no-default-features", "--features", "fast-codecs")
+# No GDAL, with fast C decoders (`fast-codecs`) and optional GeoParquet 2.0 (`geoparquet`).
 COMPILED_IN = ["libdeflate (MIT)", "zstd (BSD-3-Clause)"]
+
+
+def cargo_features(geoparquet: bool = True) -> tuple[str, ...]:
+    enabled = ["fast-codecs", "geoparquet"] if geoparquet else ["fast-codecs"]
+    return ("--no-default-features", "--features", ",".join(enabled))
 
 FORBIDDEN_LINK_PATTERNS = (
     "gdal",
@@ -228,15 +232,29 @@ def collect_data_notices(notices_dest: Path) -> list[dict]:
     ]
 
 
-def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
+def host_target_triple() -> str | None:
+    rustc = shutil.which("rustc") or str(Path.home() / ".cargo/bin/rustc")
+    try:
+        out = run_capture([rustc, "-vV"])
+    except Exception:
+        return None
+    for line in out.splitlines():
+        if line.startswith("host:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def collect_verified_rust_notices(
+    notices_dest: Path, *, geoparquet: bool = True, target_triple: str | None = None
+) -> list[dict]:
     """Verify the Cargo graph of the build against third_party/DEPENDENCIES.json and copy notices."""
     notices_dest.mkdir(parents=True, exist_ok=True)
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
-    meta = json.loads(
-        run_capture(
-            [cargo, "metadata", "--locked", *FEATURES, "--format-version=1"]
-        )
-    )
+    meta_cmd = [cargo, "metadata", "--locked", *cargo_features(geoparquet), "--format-version=1"]
+    triple = re.sub(r"\.\d+\.\d+$", "", target_triple) if target_triple else host_target_triple()
+    if triple:
+        meta_cmd.extend(["--filter-platform", triple])
+    meta = json.loads(run_capture(meta_cmd))
     reviewed = json.loads((ROOT / "third_party/DEPENDENCIES.json").read_text(encoding="utf-8"))
     approved = {
         (p["ecosystem"], p["name"], p["version"]): p for p in reviewed["packages"]
@@ -291,12 +309,20 @@ def collect_verified_rust_notices(notices_dest: Path) -> list[dict]:
             )
         else:
             # Target-specific OS crates on macOS/Windows (not in Linux x86_64 DEPENDENCIES.json)
-            # Copy license files directly from the Cargo vendor/registry manifest directory.
+            # Copy license/notice files directly from the Cargo vendor/registry manifest directory.
             manifest_dir = Path(pkg["manifest_path"]).parent
             copied_notices = []
-            for candidate in sorted(manifest_dir.glob("LICENSE*")) + sorted(manifest_dir.glob("COPYING*")):
+            candidates = (
+                sorted(manifest_dir.glob("LICENSE*"))
+                + sorted(manifest_dir.glob("COPYING*"))
+                + sorted(manifest_dir.glob("NOTICE*"))
+            )
+            if name == "zstd-sys" and (manifest_dir / "zstd" / "LICENSE").is_file():
+                candidates.append(manifest_dir / "zstd" / "LICENSE")
+            for candidate in candidates:
                 if candidate.is_file():
-                    dst = notices_dest / "rust" / f"{name}-{version}" / candidate.name
+                    rel_name = candidate.relative_to(manifest_dir).as_posix().replace("/", "_")
+                    dst = notices_dest / "rust" / f"{name}-{version}" / rel_name
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(candidate, dst)
                     copied_notices.append(
@@ -334,6 +360,12 @@ def main() -> None:
         "--skip-node",
         action="store_true",
         help="Do not make the npm package, which needs npm",
+    )
+    parser.add_argument(
+        "--geoparquet",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Include GeoParquet 2.0/1.x engine (--features geoparquet; default enabled; pass --no-geoparquet to omit)",
     )
     args = parser.parse_args()
     machine = platform.machine().lower()
@@ -407,6 +439,8 @@ def main() -> None:
         env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
         env.pop("RUSTFLAGS", None)
 
+        features_args = cargo_features(args.geoparquet)
+        enabled_features = ["fast-codecs", "geoparquet"] if args.geoparquet else ["fast-codecs"]
         build = ["build"] if args.target is None else ["zigbuild", "--target", args.target]
         subprocess.run(
             [
@@ -417,7 +451,7 @@ def main() -> None:
                 "--lib",
                 "--bin",
                 "skarve",
-                *FEATURES,
+                *features_args,
                 "-j",
                 env["CARGO_BUILD_JOBS"],
             ],
@@ -443,10 +477,13 @@ def main() -> None:
                 raise RuntimeError(f"Unexpected CLI --version output: {ver_out}")
 
         notices_staging = work / "notices"
-        rust_notices = collect_verified_rust_notices(notices_staging)
+        rust_notices = collect_verified_rust_notices(
+            notices_staging, geoparquet=args.geoparquet, target_triple=args.target
+        )
         notice_manifest = {
             "schema": "skarve_binary_notices_v1",
             "version": version,
+            "features": enabled_features,
             "gdal_linked": False,
             "compiled_in": COMPILED_IN,
             "gpl_lgpl_dependencies": 0,
@@ -546,6 +583,7 @@ def main() -> None:
         "version": version,
         "platform": sysconfig.get_platform(),
         "wheel_platform": wheel_platform,
+        "features": enabled_features,
         "gdal_linked": False,
         "compiled_in": COMPILED_IN,
         "gpl_lgpl_dependencies": 0,

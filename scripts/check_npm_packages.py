@@ -32,7 +32,7 @@ ZONES = [(3, 4, 40, 30), (0.5, 0.25, 299.75, 199.5), (100.1, 50.2, 100.7, 50.9)]
 CHECK = """
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { zonalStats } from '@skarve/engine';
+import { Skarve, zonalStats } from '@skarve/engine';
 
 const { zones, rows } = JSON.parse(readFileSync('expected.json', 'utf8'));
 for (const threads of [1, 2]) {
@@ -46,6 +46,16 @@ for (const threads of [1, 2]) {
       assert.ok(Math.abs(row[name] - value) <= 1e-9 * Math.max(1, Math.abs(value)), `${name} is ${row[name]}`);
     }
   }
+}
+const sk = new Skarve();
+try {
+  await assert.rejects(
+    () => sk.inspectGeoParquet('__missing__.parquet'),
+    err => !String(err?.message ?? err).includes('built without'),
+    'GeoParquet 2.0 feature missing from prebuilt npm package',
+  );
+} finally {
+  await sk.close();
 }
 console.log(`Node ${process.version} on ${process.platform}-${process.arch}: the statistics are right`);
 """

@@ -226,3 +226,43 @@ fn move_zone<'a>(
         None => (Cow::Borrowed(input), false),
     })
 }
+
+/// Check whether two CRS definitions denote the same CRS using Skarve's pure-Rust
+/// CRS engine (falling back to GDAL or the caller projection callback when needed).
+#[cfg(feature = "geoparquet")]
+pub(crate) fn crs_equivalent(a: &str, b: &str) -> Option<bool> {
+    if a == b || a.eq_ignore_ascii_case(b) {
+        return Some(true);
+    }
+    crate::projection::is_same(a, b).ok()
+}
+
+/// Transform slices of `(xs, ys)` coordinates in-place from `src_crs` to `dst_crs`.
+/// Used by conservative spatial extent projection and GeoParquet vector filter reprojection.
+#[cfg(feature = "geoparquet")]
+pub(crate) fn transform_points_in_place(
+    src_crs: &str,
+    dst_crs: &str,
+    xs: &mut [f64],
+    ys: &mut [f64],
+) -> Result<()> {
+    ensure!(xs.len() == ys.len(), "coordinate slice length mismatch");
+    let Some(mut proj) = crate::projection::Projection::new(src_crs, dst_crs)? else {
+        return Ok(());
+    };
+    let mut coords: Vec<geo::Coord<f64>> = xs
+        .iter()
+        .zip(ys.iter())
+        .map(|(&x, &y)| geo::Coord { x, y })
+        .collect();
+    proj.apply(&mut coords)?;
+    for ((dst_x, dst_y), c) in xs.iter_mut().zip(ys.iter_mut()).zip(coords) {
+        ensure!(
+            c.x.is_finite() && c.y.is_finite(),
+            "CRS coordinate reprojection produced non-finite coordinate ({src_crs} -> {dst_crs})"
+        );
+        *dst_x = c.x;
+        *dst_y = c.y;
+    }
+    Ok(())
+}

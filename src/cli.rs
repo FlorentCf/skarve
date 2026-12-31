@@ -29,6 +29,9 @@ const HELP: &str = "Skarve — native-grid planar fractional raster statistics\n
   skarve sum-selected SOURCE SELECTIONS.json --numerical-policy ordered_nonnegative_sum_v1\n\
   skarve sum-selected --profile PROFILE.json SELECTIONS.json --view-id VIEW --numerical-policy ordered_nonnegative_sum_v1 [--access-class CLASS]\n\
   skarve cleave JOB.json [--max-rows 128]\n\
+  skarve cleave RASTER ZONES.parquet [--id COL] [--geometry-column COL] [--passthrough COL1,COL2] [--stats sum,mean,min,max,count] [--bands 0,1] [--crs CRS] [--reproject] [--allow-rotated] [--strategy auto|shared_scan|streaming|hybrid_spatial] [--batch-size 16384] [--working-bytes N] [--geometry-bytes N] [--no-prune] [--no-page-prune] [--include-geometry] --output OUT.parquet\n\
+  skarve inspect-geoparquet ZONES.parquet\n\
+  skarve query-geoparquet ZONES.parquet [--bbox xmin,ymin,xmax,ymax] [--polygon POLY.json|POLY.wkb] [--crs CRS] [--filter-crs CRS] [--reproject] [--columns c1,c2] [--geometry-column COL] [--no-geometry] [--limit N] [--batch-size 16384] [--no-prune] [--no-page-prune] [--output OUT.parquet]\n\
   skarve backends\n\
   skarve session [COMMANDS.jsonl]\n\
   skarve --version | smoke | serve | run REQUEST.json\n\n\
@@ -200,7 +203,13 @@ fn options(args: &[String]) -> Result<(Vec<String>, BTreeMap<String, String>)> {
         if arg.starts_with("--") {
             if matches!(
                 arg.as_str(),
-                "--no-summaries" | "--reproject" | "--allow-rotated"
+                "--no-summaries"
+                    | "--reproject"
+                    | "--allow-rotated"
+                    | "--no-prune"
+                    | "--no-page-prune"
+                    | "--include-geometry"
+                    | "--no-geometry"
             ) {
                 ensure!(
                     flags.insert(arg.clone(), "true".into()).is_none(),
@@ -506,10 +515,212 @@ fn execute(args: &[String]) -> Result<()> {
                 &cancel,
             )?)?;
         }
+        "inspect-geoparquet" => {
+            let (positional, flags) = options(&args[1..])?;
+            ensure!(
+                positional.len() == 1 && flags.is_empty(),
+                "inspect-geoparquet requires one GeoParquet path/URL and no extra flags"
+            );
+            #[cfg(feature = "geoparquet")]
+            {
+                let info = crate::geoparquet::inspect_geoparquet(&positional[0])?;
+                emit(serde_json::to_value(info)?)?;
+            }
+            #[cfg(not(feature = "geoparquet"))]
+            {
+                bail!(
+                    "skarve CLI was built without the 'geoparquet' Cargo feature (rebuild with --features geoparquet)"
+                );
+            }
+        }
+        "query-geoparquet" => {
+            #[allow(unused_mut)]
+            let (positional, mut flags) = options(&args[1..])?;
+            ensure!(
+                positional.len() == 1,
+                "query-geoparquet requires one GeoParquet path/URL; see skarve --help"
+            );
+            #[cfg(feature = "geoparquet")]
+            {
+                use crate::vector_query::{VectorQuerySpec, query_geoparquet};
+                let mut query = VectorQuerySpec {
+                    source: positional[0].clone(),
+                    geometry_column: flags.remove("--geometry-column"),
+                    include_geometry: flags.remove("--no-geometry").is_none(),
+                    crs: flags.remove("--crs"),
+                    filter_crs: flags.remove("--filter-crs"),
+                    reproject_filter: flags.remove("--reproject").is_some(),
+                    output: flags.remove("--output"),
+                    prune_row_groups: flags.remove("--no-prune").is_none(),
+                    prune_pages: flags.remove("--no-page-prune").is_none(),
+                    ..Default::default()
+                };
+                if let Some(cols) = flags.remove("--columns") {
+                    query.columns = Some(
+                        cols.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    );
+                }
+                if let Some(bb_str) = flags.remove("--bbox") {
+                    let nums: Vec<f64> = bb_str
+                        .split(',')
+                        .map(|s| s.trim().parse::<f64>())
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    ensure!(
+                        nums.len() == 4,
+                        "--bbox requires four comma-separated numbers xmin,ymin,xmax,ymax"
+                    );
+                    query.bbox = Some([nums[0], nums[1], nums[2], nums[3]]);
+                }
+                if let Some(poly_path) = flags.remove("--polygon") {
+                    if poly_path.to_ascii_lowercase().ends_with(".wkb") {
+                        let mut bytes = Vec::new();
+                        File::open(&poly_path)?
+                            .take(COMMAND_LIMIT + 1)
+                            .read_to_end(&mut bytes)?;
+                        ensure!(
+                            bytes.len() as u64 <= COMMAND_LIMIT,
+                            "WKB polygon file exceeds 4 MiB CLI limit"
+                        );
+                        query.polygon = Some(crate::geometry::wkb_to_value(&bytes));
+                    } else {
+                        let doc = read_json(&poly_path)?;
+                        query.polygon = Some(if doc["type"] == "Feature" {
+                            doc["geometry"].clone()
+                        } else {
+                            doc
+                        });
+                    }
+                }
+                if let Some(lim) = flags.remove("--limit") {
+                    query.limit = Some(lim.parse()?);
+                }
+                if let Some(bs) = flags.remove("--batch-size") {
+                    query.batch_size = bs.parse()?;
+                }
+                if let Some(gap) = flags.remove("--coalesce-gap-bytes") {
+                    query.coalesce_gap_bytes = gap.parse()?;
+                }
+                if let Some(lvl) = flags.remove("--zstd-level") {
+                    query.zstd_level = lvl.parse()?;
+                }
+                ensure!(
+                    flags.is_empty(),
+                    "unknown query-geoparquet option(s): {:?}",
+                    flags.keys().collect::<Vec<_>>()
+                );
+                let res = query_geoparquet(&mut session, &query, &cancel)?;
+                return emit(serde_json::to_value(res.metrics)?);
+            }
+            #[cfg(not(feature = "geoparquet"))]
+            {
+                let _ = flags;
+                bail!(
+                    "skarve CLI was built without the 'geoparquet' Cargo feature (rebuild with --features geoparquet)"
+                );
+            }
+        }
         "inspect" | "measure" | "carve-partial" | "prepare" | "batch" | "open" | "register" => {
             let (positional, mut flags) = options(&args[1..])?;
             if command == "batch" {
-                ensure!(positional.len() == 1, "batch requires JOB.json");
+                if positional.len() == 2 {
+                    #[cfg(feature = "geoparquet")]
+                    {
+                        use crate::geoparquet::{
+                            ExecutionStrategy, GeoParquetJob, cleave_geoparquet,
+                        };
+                        let mut job = GeoParquetJob {
+                            raster: positional[0].clone(),
+                            zones: positional[1].clone(),
+                            geometry_column: flags.remove("--geometry-column"),
+                            id_column: flags.remove("--id"),
+                            crs: flags.remove("--crs"),
+                            reproject: flags.remove("--reproject").is_some(),
+                            allow_rotated: flags.remove("--allow-rotated").is_some(),
+                            output: flags.remove("--output"),
+                            include_geometry: flags.remove("--include-geometry").is_some(),
+                            prune_row_groups: flags.remove("--no-prune").is_none(),
+                            prune_pages: flags.remove("--no-page-prune").is_none(),
+                            ..Default::default()
+                        };
+                        if let Some(pt) = flags.remove("--passthrough") {
+                            job.passthrough_columns = pt
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                                .collect();
+                        }
+                        if let Some(st) = flags
+                            .remove("--stats")
+                            .or_else(|| flags.remove("--metrics"))
+                            .or_else(|| flags.remove("--statistics"))
+                        {
+                            job.statistics = st
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                                .collect();
+                        }
+                        if let Some(b) = flags.remove("--bands") {
+                            job.bands = b
+                                .split(',')
+                                .map(str::parse::<usize>)
+                                .collect::<std::result::Result<Vec<_>, _>>()?;
+                        }
+                        if let Some(bs) = flags.remove("--batch-size") {
+                            job.batch_size = bs.parse()?;
+                        }
+                        if let Some(wb) = flags.remove("--working-bytes") {
+                            job.budget.working_bytes = wb.parse()?;
+                        }
+                        if let Some(gb) = flags.remove("--geometry-bytes") {
+                            job.budget.geometry_bytes = gb.parse()?;
+                        }
+                        if let Some(gap) = flags.remove("--coalesce-gap-bytes") {
+                            job.coalesce_gap_bytes = gap.parse()?;
+                        }
+                        if let Some(lvl) = flags.remove("--zstd-level") {
+                            job.zstd_level = lvl.parse()?;
+                        }
+                        if let Some(strat) = flags.remove("--strategy") {
+                            job.strategy = match strat.as_str() {
+                                "auto" => ExecutionStrategy::Auto,
+                                "shared_scan" | "shared" => ExecutionStrategy::SharedScan,
+                                "streaming" | "stream" => ExecutionStrategy::Streaming,
+                                "hybrid_spatial" | "hybrid" => ExecutionStrategy::HybridSpatial,
+                                other => bail!(
+                                    "unknown --strategy '{other}' (expected auto, shared_scan, streaming, or hybrid_spatial)"
+                                ),
+                            };
+                        }
+                        ensure!(
+                            flags.is_empty(),
+                            "unknown cleave GeoParquet option(s): {:?}",
+                            flags.keys().collect::<Vec<_>>()
+                        );
+                        ensure!(
+                            job.output.is_some(),
+                            "skarve cleave RASTER ZONES.parquet requires --output OUT.parquet"
+                        );
+                        let res = cleave_geoparquet(&mut session, &job, false, &cancel)?;
+                        return emit(serde_json::to_value(res.metrics)?);
+                    }
+                    #[cfg(not(feature = "geoparquet"))]
+                    {
+                        bail!(
+                            "skarve CLI was built without the 'geoparquet' Cargo feature (rebuild with --features geoparquet)"
+                        );
+                    }
+                }
+                ensure!(
+                    positional.len() == 1,
+                    "cleave requires either JOB.json or RASTER ZONES.parquet --output OUT.parquet"
+                );
                 let max_rows = flags
                     .remove("--max-rows")
                     .unwrap_or_else(|| "128".into())

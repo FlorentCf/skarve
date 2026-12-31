@@ -27,10 +27,12 @@ Python they support. For npm, [`check_npm_packages.py`](../scripts/check_npm_pac
 for all packages of Skarve, lets npm install the main one, and checks the results of the library and
 of the command.
 
-They work without GDAL. They contain the notices of everything that is compiled in, and nothing
-under the GPL or LGPL. [`package_wheel.py`](../scripts/package_wheel.py) refuses binaries that need
-a library which is not on every system of this kind, and names the wheel after the oldest system
-that its library runs on. For the machine it runs on:
+They work without GDAL and include both `fast-codecs` (`libdeflate` + `zstd`) and the
+`geoparquet` 2.0/1.x engine by default (`--no-geoparquet` omits GeoParquet). They contain the
+notices of everything that is compiled in, and nothing under the GPL or LGPL.
+[`package_wheel.py`](../scripts/package_wheel.py) refuses binaries that need a library which is not
+on every system of this kind, and names the wheel after the oldest system that its library runs on.
+For the machine it runs on:
 
 ```sh
 python3 -m pip install -r scripts/packaging-requirements.txt

@@ -11,7 +11,7 @@ import { LIBRARY, finishedLibrary, isMuslLinux } from './platform.mjs';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const system = `${process.platform}-${process.arch}`;
 const destination = join(root, 'native', system);
-const wantsOwn = asked('SKARVE_GDAL') || asked('SKARVE_PURE_RUST');
+const wantsOwn = asked('SKARVE_GDAL') || asked('SKARVE_PURE_RUST') || asked('SKARVE_GEOPARQUET');
 if (!wantsOwn && (existsSync(join(destination, LIBRARY)) || finishedLibrary())) process.exit(0);
 if (!/^(linux|darwin|win32)-(x64|arm64)$/.test(system)) {
   throw new Error(`Skarve supports Linux, macOS and Windows on x64 and arm64, and not ${system}`);
@@ -44,7 +44,10 @@ function findGdal() {
 
 // The options for Cargo. This may also set the version of GDAL for its bindings.
 function features() {
-  if (asked('SKARVE_PURE_RUST')) return ['--no-default-features'];
+  const extra = asked('SKARVE_GEOPARQUET') ? ['geoparquet'] : [];
+  if (asked('SKARVE_PURE_RUST')) {
+    return extra.length ? ['--no-default-features', '--features', extra.join(',')] : ['--no-default-features'];
+  }
   const version = asked('SKARVE_GDAL') === false ? undefined : findGdal();
   // Not a number if the version is not known, which is neither older nor newer.
   const [major, minor] = (version || '?').split('.').map(Number);
@@ -55,11 +58,11 @@ function features() {
       throw new Error(`Skarve needs GDAL 3.8 or later with its headers, and ${found}. Install libgdal-dev (Linux) or gdal (Homebrew), or build without SKARVE_GDAL=1.`);
     }
     console.error('Skarve is built without GDAL.');
-    return ['--no-default-features', '--features', 'fast-codecs'];
+    return ['--no-default-features', '--features', ['fast-codecs', ...extra].join(',')];
   }
   // The bindings for the last version they know also work with later ones.
   if (major === 3 && minor > 12) env.GDAL_VERSION ??= '3.12.0';
-  return [];
+  return extra.length ? ['--features', extra.join(',')] : [];
 }
 
 function appendRustflags(extra) {
