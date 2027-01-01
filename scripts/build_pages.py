@@ -727,7 +727,8 @@ skarve zonal-stats counties.parquet elevation.tif \\
       <a href="docs/getting-started.html">Docs</a> ·
       <a href="benchmarks/index.html">Benchmarks</a> ·
       <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub</a> ·
-      <a href="{REPO_URL}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="{REPO_URL}/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a> ·
+      <a href="https://github.com/sponsors/FlorentCf" target="_blank" rel="noopener">Sponsor Skarve</a>
     </div>
   </div>
 </footer>
