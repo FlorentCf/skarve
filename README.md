@@ -7,6 +7,7 @@
   <a href="https://crates.io/crates/skarve"><img src="https://img.shields.io/crates/v/skarve?label=crates.io&color=01abfd" alt="crates.io"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-475569" alt="License: Apache-2.0"></a>
   <a href="https://florentcf.github.io/skarve/"><img src="https://img.shields.io/badge/Docs_%26_Benchmarks-Live_Site-0f766e" alt="Docs and Benchmark Explorer"></a>
+  <a href="https://github.com/sponsors/FlorentCf"><img src="https://img.shields.io/badge/Sponsor-Skarve-db2777?logo=githubsponsors&logoColor=white" alt="Sponsor Skarve on GitHub"></a>
 </p>
 
 **Exact fractional-coverage raster zonal statistics in Rust — zero GDAL required, multi-core, bounded memory, with native GeoParquet 2.0 and zero-copy DuckDB / Arrow.**
@@ -236,6 +237,10 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 | **Runnable Examples** | [`examples/duckdb_workflow.py`](examples/duckdb_workflow.py) · [`examples/geoparquet_workflow.py`](examples/geoparquet_workflow.py) · [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
 
 ---
+
+## Support Skarve
+
+If Skarve saves you time, [sponsor its development on GitHub](https://github.com/sponsors/FlorentCf). One-time and monthly contributions help me test real-world datasets, fix edge cases and maintain the cross-platform packages.
 
 ## Authorship & License
 
