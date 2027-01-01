@@ -1,56 +1,79 @@
 <p align="left"><img src="assets/brand/SKARVE%20primary%20logo.svg" alt="Skarve" width="370"></p>
 
-**What the pixels of a raster are like in each of your polygons: exact at the edges, for any number of zones, and fast.**
+<p align="left">
+  <a href="https://github.com/FlorentCf/skarve/actions/workflows/ci.yml"><img src="https://github.com/FlorentCf/skarve/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://pypi.org/project/skarve-engine/"><img src="https://img.shields.io/pypi/v/skarve-engine?label=PyPI&color=016cfc" alt="PyPI"></a>
+  <a href="https://www.npmjs.com/package/@skarve/engine"><img src="https://img.shields.io/npm/v/@skarve/engine?label=npm&color=fe8c1e" alt="npm"></a>
+  <a href="https://crates.io/crates/skarve"><img src="https://img.shields.io/crates/v/skarve?label=crates.io&color=01abfd" alt="crates.io"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-475569" alt="License: Apache-2.0"></a>
+  <a href="https://florentcf.github.io/skarve/"><img src="https://img.shields.io/badge/Docs_%26_Benchmarks-Live_Site-0f766e" alt="Docs and Benchmark Explorer"></a>
+</p>
+
+**Exact fractional-coverage raster zonal statistics in Rust — zero GDAL required, multi-core, bounded memory, with native GeoParquet 2.0 and zero-copy DuckDB / Arrow.**
 
 ```python
-from skarve import zonal_stats
+import duckdb, skarve
 
-table = zonal_stats("counties.gpkg", "elevation.tif", ["mean", "max", "p90"], include="name")
+# 1) Direct GeoParquet / GeoPackage / GeoJSON over local, HTTP, or s3:// COG, Zarr, or SKV
+df = skarve.zonal_stats("counties.parquet", "s3://bucket/elevation.tif", ["mean", "max", "p90"], include="name")
+
+# 2) Zero-copy DuckDB 1.5+ / 2.0+ native GEOMETRY -> Arrow -> Skarve -> DuckDB (no temp files)
+rel = duckdb.sql("SELECT id, name, geom FROM read_parquet('counties.parquet')")
+enriched = skarve.zonal_stats(rel, "elevation.tif", ["sum", "mean", "median"], include=["id", "name", "geom"], output="arrow")
+duckdb.sql("SELECT id, name, mean, median FROM enriched ORDER BY sum DESC LIMIT 5").show()
 ```
 
-```text
-      name        mean    max    p90
-0  Ardenne  412.306817  694.0  563.0
-1  Condroz  248.119402  352.0  301.0
+```sh
+pip install skarve-engine        # Prebuilt wheels (Linux, macOS, Windows) — no GDAL, no compiler
+npm install @skarve/engine       # Node.js 20+ / TypeScript + `skarve` CLI
+cargo add skarve                 # Rust library (`raster_engine`) + CLI
 ```
 
-The default result is a pandas DataFrame. For a list of dictionaries with just Skarve installed, add `output="records"`. You can [try a two-pixel example](docs/getting-started.md#try-it-without-data-files) before opening your own files.
+<p align="center">
+  <a href="https://florentcf.github.io/skarve/benchmarks/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/charts/skarve-performance-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="assets/charts/skarve-performance-light.svg">
+      <img src="assets/charts/skarve-performance-light.svg" alt="Skarve v0.6 benchmark overview: 14.4x-60x faster than exactextract, 6.8x-6.9x faster than GDAL, 5.8x lower RAM on 1M zones, and 2.54x faster DuckDB Arrow round-trips" width="100%">
+    </picture>
+  </a>
+</p>
 
-Skarve is an engine for zonal statistics, written in Rust, for Linux, macOS and Windows. The same call exists in [Python](docs/zonal-stats.md), in [Node.js](docs/node.md#statistics-of-many-zones) (`zonalStats`), in [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`) and on the [command line](docs/cli.md#statistics-of-zones):
+The default Python output is a pandas DataFrame; pass `output="arrow"` for zero-copy PyArrow (`geoarrow.wkb` + CRS preserved), `output="polars"` for Polars, or `output="records"` with zero extra dependencies. You can [try a two-pixel example](docs/getting-started.md#try-it-without-data-files) before opening your own files.
+
+The same engine runs in [Python](docs/zonal-stats.md), [Node.js / TypeScript](docs/node.md#statistics-of-many-zones) (`zonalStats`), [Rust](docs/rust.md#statistics-of-many-zones) (`ZonalStats`), C (`include/skarve_v05.h`), and on the [command line](docs/cli.md#statistics-of-zones):
 
 ```sh
 skarve zonal-stats counties.gpkg elevation.tif --stats mean,max,p90 --include name --output result.csv
 ```
 
-- **Exact.** A pixel that lies partly in a zone counts with exactly the part that does. Neither the number of threads nor the other zones change a digit of a result. See [Numerical contracts](docs/NUMERICS.md).
-- **Fast.** 10,000 zones on a raster of 100 million pixels take 0.3 seconds on 4 cores, and a million zones 2.3 seconds. See [How fast](#how-fast).
-- **Any size.** Skarve reads one group of blocks after the other, so a raster can be much larger than the memory, and a zone can cover all of it.
-- **Takes what you have.** [Zones](docs/zonal-stats.md#zones) from GeoPackage, Shapefile, FlatGeobuf, GeoParquet and GeoJSON files, GeoPandas, Shapely, WKB, Arrow or Polars. [Rasters](docs/zonal-stats.md#rasters) from GeoTIFF, COG and Zarr files, NumPy, xarray, dask, rasterio or typed arrays, also thousands of files as one (`"tiles/*.tif"`). Tables come as pandas, GeoPandas, Polars, Arrow or files.
-- **From any server or bucket.** Rasters and zones can stay on a web server, or in a public or private bucket of Amazon S3, Google Cloud Storage, Azure or Cloudflare R2 (`"s3://bucket/dem.tif"`). Skarve finds the keys that other programs use, and only downloads the parts of a raster that it needs, many at the same time. See [Files in buckets](docs/sources-and-caching.md#files-in-buckets) and [Rasters on a server](docs/sources-and-caching.md#rasters-on-a-server).
-- **More than means.** [Medians and other percentiles](docs/zonal-stats.md#statistics), the most common class, the share or area of each class, [areas on the ground](docs/zonal-stats.md#areas-on-the-ground) in m², and [weights](docs/zonal-stats.md#weights) from another raster, such as numbers of people.
-- **Careful.** Zones and rasters in different coordinate systems are an error unless you allow to move the zones, and so are zones whose area isn't clear. Moved zones keep their course, also around a pole or [across the edge of a map](docs/polygons.md#zones-in-another-crs).
-- **Knows where things are.** [More than 11,500 coordinate systems](docs/coordinate-systems.md) of EPSG and Esri, any definition as WKT, PROJJSON or PROJ string, and the grids of weather models and satellites, without GDAL or PROJ.
+- **Exact.** A pixel that lies partly in a zone counts with exactly the part that does (106-bit scanlines + exact rational fallback). Neither the number of threads nor the other zones change a digit of a result. See [Numerical contracts](docs/NUMERICS.md).
+- **Fast.** 10,000 zones on a 100M-pixel GeoTIFF take **0.31 s** on 4 cores, exact medians on 500 large zones take **0.42 s** (**60×** faster than `exactextract`), and **1,000,000 zones** finish in **2.3 s** using 343 MiB RAM. See [How fast](#how-fast) and the [Interactive Benchmark Explorer](https://florentcf.github.io/skarve/benchmarks/).
+- **Any size.** Skarve streams one group of blocks at a time, so a raster can be far larger than RAM and a single zone can cover all of it.
+- **Takes what you have.** [Zones](docs/zonal-stats.md#zones) from GeoParquet 2.0/1.x, DuckDB `GEOMETRY`, GeoPackage, Shapefile, FlatGeobuf, GeoJSON, GeoPandas, Shapely, WKB, Arrow, or Polars. [Rasters](docs/zonal-stats.md#rasters) from GeoTIFF, COG, Zarr v2/v3, SKV, NumPy, xarray, dask, rasterio, or typed arrays — including multi-file mosaics (`"tiles/*.tif"`).
+- **From any server or bucket.** Rasters and zones can stay on HTTP(S) or in public/private Amazon S3, Google Cloud Storage, Azure, or Cloudflare R2 (`"s3://bucket/dem.tif"`). Skarve coalesces range requests in parallel and supports 0-RTT cold opens via checksummed [`SKHD` header caches](docs/sources-and-caching.md#rasters-on-a-server).
+- **More than means.** Exact inverted-CDF [medians and percentiles](docs/zonal-stats.md#statistics), `majority`/`minority`/`variety`, class shares/areas, [ground-area weighting](docs/zonal-stats.md#areas-on-the-ground) in m², and raster [weights](docs/zonal-stats.md#weights).
+- **Careful.** CRS mismatches and invalid geometries fail closed unless explicitly permitted; reprojected polygon edges are densified to ~1/10,000 px, including across poles and [antimeridians](docs/polygons.md#zones-in-another-crs).
+- **Knows where things are.** [More than 11,500 coordinate systems](docs/coordinate-systems.md) (EPSG, Esri, WKT, PROJJSON, PROJ strings, climate rotated-pole grids) built in pure Rust — no GDAL or PROJ required.
 
-For repeated queries you can keep a raster open, process many slices in one job (`cleave`), combine results from several computers, or use tile summaries (SKV) to skip reads. See [For servers and large systems](#for-servers-and-large-systems).
+For repeated queries you can keep a raster open, compile reusable grid-bound polygon stencils (`prepare_zones` / `ZonalPlan`), process many slices in one job (`cleave`), combine checksummed partial results across machines (`carve_partial` + `merge_partials`), or compile optional lossless [SKV snapshots](docs/skv.md) with hierarchical tile summaries. See [For servers and large systems](#for-servers-and-large-systems).
 
 ## Install
 
-To try this checkout before the 0.6.0 packages are available, follow [From a checkout](docs/INSTALL.md#from-a-checkout). For a published release, use the command for your language.
+Prebuilt packages for Linux (`x86_64`, `arm64`, glibc & Alpine musl), macOS (`arm64`, `x86_64`), and Windows (`x86_64`) ship with fast native codecs (`libdeflate` + `zstd`) and native GeoParquet 2.0 support — **no GDAL and no compiler needed**.
 
 ```sh
-# Python 3.10+ with the DataFrame output shown above
-python -m pip install skarve-engine==0.6.0 pandas
+# Python 3.10+ (add pandas / pyarrow / duckdb as needed)
+python -m pip install skarve-engine
 
-# Node.js 20+ / TypeScript, also with the command `skarve`
-npm install @skarve/engine@0.6.0
+# Node.js 20+ / TypeScript, including the `skarve` CLI
+npm install @skarve/engine
 
-# Only the command `skarve`
-uv tool install skarve-engine==0.6.0
+# Standalone CLI via uv
+uv tool install skarve-engine
 ```
 
-The [prebuilt packages](docs/INSTALL.md#finished-packages) run without GDAL or a compiler. In Python you can omit `pandas` for records, CSV or JSON. Try `python -m skarve smoke` to check the installation. The result includes `"ok":true` and a fractional sum of 2.
-
-Rust programs add `skarve = "0.6.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`. See the [Rust guide](docs/rust.md) and [what GDAL adds](docs/INSTALL.md#what-gdal-adds).
+Verify any installation with `python -m skarve smoke` (returns `"ok": true` and exact fractional sum `2.0`). Rust projects add `skarve = "0.6.0"` to `Cargo.toml` and import `raster_engine::{ZonalStats, Skarve, ...}`. See [Installation Guide](docs/INSTALL.md), [Rust guide](docs/rust.md), and [what optional GDAL adds](docs/INSTALL.md#what-gdal-adds).
 
 ## How fast
 
@@ -66,7 +89,7 @@ Seconds for the mean, the smallest and the largest pixel of every zone, on a ras
 
 All of them count the covered part of each pixel, and agree to 9 digits. The medians of the 500 large zones take 0.42 s, and 25 s with exactextract. [How fast Skarve is](docs/performance.md) says how this was measured, how to repeat it, and what makes a query fast.
 
-The [benchmark suite](#reproducible-sota-benchmark-results-v050) below compares more programs on public rasters, with one zone or one batch at a time.
+The [benchmark suite](#reproducible-sota-benchmark-results-v050) below (and the [Interactive Benchmark Explorer](https://florentcf.github.io/skarve/benchmarks/)) compares more programs on public rasters, with one zone or one batch at a time.
 
 ## For servers and large systems
 
@@ -195,7 +218,7 @@ Skarve also uses the **lowest peak RSS** of all Class 1 engines: **52.5 MiB** me
 - **Order-statistic pruning & row-group trade-offs**: Exact unweighted `median`/`quantiles` prune non-straddling interior SKV tiles via `measure_order_stats` and take any pixel count when `quantile_max_samples` is omitted ([limits](docs/NUMERICS.md#quantiles)), while explicit `quantile_max_samples` caps continue to fail closed; single-band queries against a 20-band `row_group_v1` SKV decode all 20 bands per touched boundary tile (use `payload_layout=band` when single-band queries dominate).
 
 Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` → `v0.3.0` → `v0.4.0` → `v0.5.0`), raw CSV/JSON, and standalone interactive HTML dashboard:
-- [**Full SOTA Report (`REPORT.md`)**](benchmarks/sota/results/REPORT.md) · [**Interactive Dashboard (`dashboard.html`)**](benchmarks/sota/results/dashboard.html) · [**Protocol & Reproduction**](benchmarks/sota/README.md) · [**Earlier Native-SKV Archive**](benchmarks/native-skv/REPORT.md)
+- [**Live Benchmark Explorer**](https://florentcf.github.io/skarve/benchmarks/) · [**Full SOTA Report (`REPORT.md`)**](benchmarks/sota/results/REPORT.md) · [**Standalone Dashboard (`dashboard.html`)**](benchmarks/sota/results/dashboard.html) · [**Protocol & Reproduction**](benchmarks/sota/README.md) · [**Earlier Native-SKV Archive**](benchmarks/native-skv/REPORT.md)
 
 ---
 
@@ -203,13 +226,14 @@ Full scientific report, historical archives (`baseline_b4cc97f` → `v0.2.0` →
 
 | Audience / Topic | Start Here |
 |---|---|
+| **Live Docs & Benchmark Explorer** | [**`florentcf.github.io/skarve`**](https://florentcf.github.io/skarve/) — interactive docs & SOTA benchmark explorer |
 | **AI Coding Agents & Contributors** | [**`AGENTS.md`**](AGENTS.md) — module map, non-negotiable invariants, exact build/test/audit commands, release checklist |
 | **Getting Started & Installation** | [Getting Started](docs/getting-started.md) · [Installation Guide (Linux/macOS/Windows)](docs/INSTALL.md) · [Registry Packages](docs/REGISTRY_PACKAGES.md) |
 | **Language Guides** | [Python](docs/python.md) · [Node.js / TypeScript](docs/node.md) · [Rust](docs/rust.md) · [CLI](docs/cli.md) · [C ABI (`skarve_v05.h`)](include/skarve_v05.h) |
 | **Core Features** | [Statistics of Many Zones](docs/zonal-stats.md) · [How Fast Skarve Is](docs/performance.md) · [API Overview](docs/api.md) · [Shared Batch (`cleave`)](docs/batch.md) · [SKV Snapshots](docs/skv.md) · [SKV v0 Format Spec](docs/skv-format-v0.md) · [Source Windows & HTTP Limits](docs/source-windows.md) |
+| **DuckDB & GeoParquet 2.0** | [DuckDB 1.5+ / 2.0+ & GeoArrow](docs/duckdb-interop.md) · [GeoParquet Examples](docs/geoparquet-examples.md) · [GeoParquet Architecture](docs/geoparquet-architecture.md) · [GeoParquet Benchmarks](docs/geoparquet-benchmarks.md) · [GeoParquet Audit](docs/geoparquet-audit.md) |
 | **Contracts & Policies** | [Numerical Contracts](docs/NUMERICS.md) · [Backends & Optional `exactextract`](docs/backends.md) · [Coordinate Systems](docs/coordinate-systems.md) · [Limitations & Scope](docs/limitations.md) · [Ordered Source Selections](docs/ordered-source.md) |
-| **GeoParquet 2.0** | [Audit](docs/geoparquet-audit.md) · [Architecture](docs/geoparquet-architecture.md) · [Benchmarks](docs/geoparquet-benchmarks.md) · [Examples](docs/geoparquet-examples.md) |
-| **Runnable Examples** | [`examples/geoparquet_workflow.py`](examples/geoparquet_workflow.py) · [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
+| **Runnable Examples** | [`examples/duckdb_workflow.py`](examples/duckdb_workflow.py) · [`examples/geoparquet_workflow.py`](examples/geoparquet_workflow.py) · [`examples/rust_skv.rs`](examples/rust_skv.rs) · [`examples/rust-consumer/`](examples/rust-consumer) · [`examples/python_skv.py`](examples/python_skv.py) · [`examples/node_skv.mjs`](examples/node_skv.mjs) |
 
 ---
 

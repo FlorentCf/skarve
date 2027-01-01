@@ -1,5 +1,6 @@
 /target/
 /dist/
+/_site/
 /.venv/
 node_modules/
 __pycache__/
