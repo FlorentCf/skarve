@@ -1,0 +1,79 @@
+name: Optional DuckDB Extension
+
+on:
+  pull_request:
+    paths:
+      - 'extensions/duckdb/**'
+      - '.github/workflows/duckdb-extension.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'extensions/duckdb/**'
+      - '.github/workflows/duckdb-extension.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: duckdb-extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            lib: libskarve.so
+            platform: linux_amd64
+            check_fmt: true
+          - os: ubuntu-24.04-arm
+            lib: libskarve.so
+            platform: linux_arm64
+            check_fmt: false
+          - os: macos-15
+            lib: libskarve.dylib
+            platform: osx_arm64
+            check_fmt: false
+          - os: windows-2022
+            lib: skarve.dll
+            platform: windows_amd64
+            check_fmt: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify pinned Rust toolchain
+        run: rustc --version && cargo --version
+      - name: Check Rust formatting (extension crate)
+        if: matrix.check_fmt
+        run: rustfmt --edition 2024 --check extensions/duckdb/build.rs extensions/duckdb/src/*.rs
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip && python -m pip install pytest "duckdb>=1.5.6" pyarrow rasterio shapely numpy "git+https://github.com/duckdb/duckdb-sqllogictest-python@2ac8dbc012ddbd96a57dca37784fd8ee3c0eb021"
+      - name: Build skarve-duckdb extension (zero GDAL)
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: cargo build --release --manifest-path extensions/duckdb/Cargo.toml
+      - name: Package .duckdb_extension binary
+        shell: bash
+        run: |
+          python extensions/duckdb/scripts/package_extension.py \
+            --library extensions/duckdb/target/release/${{ matrix.lib }} \
+            --output skarve.duckdb_extension \
+            --platform ${{ matrix.platform }}
+      - name: Run official DuckDB SQLLogicTest suite
+        working-directory: extensions/duckdb
+        run: python -m duckdb_sqllogictest --test-dir test/sql --external-extension "${{ github.workspace }}/skarve.duckdb_extension"
+      - name: Run live DuckDB Python oracle & integration tests
+        env:
+          SKARVE_DUCKDB_EXTENSION: ${{ github.workspace }}/skarve.duckdb_extension
+        run: python -m pytest -v extensions/duckdb/tests/test_extension.py
+      - name: Upload packaged extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skarve-duckdb-extension-${{ matrix.platform }}
+          path: skarve.duckdb_extension
+          retention-days: 14
