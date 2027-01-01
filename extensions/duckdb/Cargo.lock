@@ -1677,10 +1677,14 @@ name = "skarve-duckdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arrow-array",
+ "arrow-schema",
  "cc",
+ "geo-types",
  "libc",
  "serde_json",
  "skarve",
+ "wkb",
 ]
 
 [[package]]

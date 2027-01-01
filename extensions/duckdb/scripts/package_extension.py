@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Package a compiled skarve_duckdb shared library into a loadable `.duckdb_extension` binary.
 
-Appends the official DuckDB extension metadata footer (534 bytes: 22-byte header magic +
+Optionally strips local/debug symbols (preserving dynamic exports such as `skarve_init_c_api`)
+and appends the official DuckDB extension metadata footer (534 bytes: 22-byte header magic +
 8x 32-byte metadata fields + 256-byte unsigned signature block), matching DuckDB's
 `extension-ci-tools/scripts/append_extension_metadata.py` for C_STRUCT ABI v1.5.6.
 """
@@ -10,6 +11,7 @@ from __future__ import annotations
 import argparse
 import platform
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -47,6 +49,21 @@ def padded_field(text: str) -> bytes:
     return raw.ljust(32, b"\x00")
 
 
+def maybe_strip_binary(path: Path) -> bool:
+    strip_bin = shutil.which("strip")
+    if not strip_bin:
+        return False
+    sys_name = platform.system().lower()
+    if sys_name == "linux":
+        cmd = [strip_bin, "--strip-unneeded", str(path)]
+    elif sys_name == "darwin":
+        cmd = [strip_bin, "-x", str(path)]
+    else:
+        return False
+    res = subprocess.run(cmd, capture_output=True)
+    return res.returncode == 0
+
+
 def package_extension(
     library_path: Path,
     output_path: Path,
@@ -54,12 +71,15 @@ def package_extension(
     duckdb_version: str = "v1.5.6",
     extension_version: str = "v0.1.0",
     abi_type: str = "C_STRUCT",
+    strip_symbols: bool = True,
 ) -> None:
     if not library_path.is_file():
         raise FileNotFoundError(f"Shared library not found: {library_path}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_path.with_suffix(output_path.suffix + ".tmp")
     shutil.copyfile(library_path, tmp_path)
+
+    stripped = maybe_strip_binary(tmp_path) if strip_symbols else False
 
     with tmp_path.open("ab") as f:
         f.write(START_SIGNATURE)
@@ -74,9 +94,10 @@ def package_extension(
         f.write(b"\x00" * 256)                    # Unsigned signature block
 
     shutil.move(str(tmp_path), str(output_path))
+    size_mb = output_path.stat().st_size / (1024 * 1024)
     print(
-        f"Packaged {output_path} "
-        f"(abi={abi_type}, c_api={duckdb_version}, ext={extension_version}, platform={duckdb_platform})"
+        f"Packaged {output_path} ({size_mb:.2f} MiB, stripped={stripped}, "
+        f"abi={abi_type}, c_api={duckdb_version}, ext={extension_version}, platform={duckdb_platform})"
     )
 
 
@@ -88,6 +109,7 @@ def main() -> int:
     parser.add_argument("--duckdb-version", default="v1.5.6", help="Target DuckDB C API version (default: v1.5.6)")
     parser.add_argument("--extension-version", default="v0.1.0", help="Extension version string")
     parser.add_argument("--abi-type", default="C_STRUCT", help="DuckDB ABI type (default: C_STRUCT)")
+    parser.add_argument("--no-strip", action="store_true", help="Do not strip local/debug symbols before packaging")
     args = parser.parse_args()
 
     plat = args.platform or detect_duckdb_platform()
@@ -98,6 +120,7 @@ def main() -> int:
         duckdb_version=args.duckdb_version,
         extension_version=args.extension_version,
         abi_type=args.abi_type,
+        strip_symbols=not args.no_strip,
     )
     return 0
 

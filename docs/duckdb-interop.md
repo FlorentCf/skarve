@@ -81,7 +81,7 @@ Eliminating Shapely/GeoPandas object construction and temporary Parquet files cu
 
 ## 5. Optional DuckDB Loadable Extension (`extensions/duckdb/`)
 
-> **Update (`feat/duckdb-extension`):** An isolated experimental loadable extension (`skarve.duckdb_extension`) targeting DuckDB's stable C Extension API (`v1.5.6`, compatible with DuckDB `1.5.6` and `2.0.x`) now lives under [`extensions/duckdb/`](../extensions/duckdb/README.md), implementing `skarve_version`, `skarve_raster_info`, `skarve_zonal_stats`, `skarve_zonal`, and `skarve_zonal_json` with zero DuckDB dependency in Skarve core.
+> **Update (`feat/duckdb-extension`):** An isolated optional loadable extension (`skarve.duckdb_extension`, `v0.1.0`) targeting DuckDB's stable C Extension API (`v1.5.6`, compatible with DuckDB `1.5.6` and `2.0.x`) lives under [`extensions/duckdb/`](../extensions/duckdb/README.md), exposing **29 SQL functions** (zonal stats table & vectorized `STRUCT`/`MAP`/multi-band/shorthand scalars, tile-grouped point sampling, pixel reads, lossless SKV compile/verify, persistent `SKZP` v2 zone plans, 0-RTT `SKHD` remote header caching, pure-Rust CRS utilities, and standalone GeoParquet 2.0 spatial queries) plus **6 `SET skarve_*` settings** with zero DuckDB dependency in Skarve core.
 
 Skarve's C ABI (`include/skarve_v05.h`) and Rust core (`src/arrow_abi.rs`, `src/session.rs`, `src/zonal.rs`, `src/parallel.rs`) are designed to back this separate, optional DuckDB loadable extension (`skarve_duckdb`), without coupling Skarve's core crate to DuckDB:
 

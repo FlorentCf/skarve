@@ -15,8 +15,12 @@ crate-type = ["cdylib"]
 [dependencies]
 skarve = { path = "../..", default-features = false, features = ["fast-codecs", "geoparquet"] }
 anyhow = "1.0"
+arrow-array = "60.3.0"
+arrow-schema = "60.3.0"
+geo-types = "0.7.21"
 libc = "=0.2.189"
 serde_json = "1.0"
+wkb = "0.9.3"
 
 [build-dependencies]
 cc = "1"
