@@ -183,7 +183,7 @@ cargo build --release --manifest-path extensions/duckdb/Cargo.toml
 
 # 2. Strip local symbols & append the official DuckDB C_STRUCT v1.5.6 metadata footer
 python3 extensions/duckdb/scripts/package_extension.py \
-  --library extensions/duckdb/target/release/libskarve_duckdb.so \
+  --library extensions/duckdb/target/release/libskarve.so \
   --output /tmp/skarve.duckdb_extension
 
 # 3. Run the 19-test live DuckDB integration & oracle parity suite
@@ -191,7 +191,7 @@ SKARVE_DUCKDB_EXTENSION=/tmp/skarve.duckdb_extension \
   python3 -m pytest -v extensions/duckdb/tests/test_extension.py
 ```
 
-On macOS replace `libskarve_duckdb.so` with `libskarve_duckdb.dylib`; on Windows replace with `skarve_duckdb.dll`.
+On macOS replace `libskarve.so` with `libskarve.dylib`; on Windows replace with `skarve.dll`.
 
 ---
 

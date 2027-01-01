@@ -9,7 +9,7 @@ publish = false
 description = "Optional loadable DuckDB extension for Skarve exact fractional-coverage raster zonal statistics"
 
 [lib]
-name = "skarve_duckdb"
+name = "skarve"
 crate-type = ["cdylib"]
 
 [dependencies]
@@ -27,3 +27,4 @@ cc = "1"
 
 [profile.release]
 lto = false
+strip = "symbols"

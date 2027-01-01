@@ -1,0 +1,142 @@
+# name: test/sql/skarve.test
+# description: Core end-to-end SQLLogicTest suite for the Skarve DuckDB extension
+# group: [skarve]
+
+# Before loading skarve, functions must not exist
+statement error
+SELECT skarve_version();
+----
+Catalog Error
+
+require skarve
+
+# 1. Version string, 6 session settings, and all 29 registered SQL functions
+query I
+SELECT skarve_version() LIKE 'skarve %c_api v1.5.6%zero-gdal%';
+----
+true
+
+query I
+SELECT count(*) FROM duckdb_settings() WHERE name LIKE 'skarve_%';
+----
+6
+
+query I
+SELECT count(DISTINCT function_name) FROM duckdb_functions() WHERE function_name LIKE 'skarve_%';
+----
+29
+
+query I
+SELECT count(*) >= 10 FROM skarve_stats_list();
+----
+true
+
+# 2. Pure-Rust CRS utilities (zero GDAL/PROJ)
+query TTT
+SELECT
+    skarve_crs_equal('EPSG:4326', 'OGC:CRS84'),
+    skarve_crs_equal('EPSG:4326', 'EPSG:3857'),
+    skarve_crs_normalize('OGC:CRS84') = 'EPSG:4326';
+----
+true	false	true
+
+# 3. Raster metadata inspection & bounded pixel reads
+query IIIIIRRR
+SELECT band, width, height, band_count, scalar_type, nodata, min_x, max_y
+FROM skarve_raster_info('test/data/tiny.tif')
+ORDER BY band;
+----
+1	4	4	2	Float32	-9999.0	0.0	4.0
+2	4	4	2	Float32	-9999.0	0.0	4.0
+
+query II
+SELECT
+    (SELECT count(*) FROM skarve_read_pixels('test/data/tiny.tif', band := 1, skip_nodata := true)),
+    (SELECT count(*) FROM skarve_read_pixels('test/data/tiny.tif', band := 2, skip_nodata := true));
+----
+15	16
+
+# 4. Exact fractional pixel coverage on DuckDB native GEOMETRY
+# tiny.tif band 1 top-left 2x2 pixels: (0,0)=NoData, (0,1)=2, (1,0)=5, (1,1)=6
+# Polygon [0,2]x[2,4] covers valid pixels {2, 5, 6}: count=3, sum=13, min=2, max=6, median=5
+query RRRRRR
+SELECT
+    s.count,
+    round(s.coverage, 6),
+    s.sum,
+    round(s.mean, 6),
+    s.min,
+    s.max
+FROM (
+    SELECT skarve_zonal('POLYGON ((0 2, 2 2, 2 4, 0 4, 0 2))'::GEOMETRY, 'test/data/tiny.tif') AS s
+);
+----
+3.0	0.75	13.0	4.333333	2.0	6.0
+
+# Half-pixel fractional coverage: [0.5, 2.0]x[2.0, 4.0] covers 0.5 of (1,0)=5 + full (0,1)=2 + full (1,1)=6
+# count = 2.5, sum = 0.5*5 + 2 + 6 = 10.5
+query RRRR
+SELECT
+    skarve_count('POLYGON ((0.5 2, 2 2, 2 4, 0.5 4, 0.5 2))'::GEOMETRY, 'test/data/tiny.tif'),
+    skarve_sum('POLYGON ((0.5 2, 2 2, 2 4, 0.5 4, 0.5 2))'::GEOMETRY, 'test/data/tiny.tif'),
+    skarve_median('POLYGON ((0 2, 2 2, 2 4, 0 4, 0 2))'::GEOMETRY, 'test/data/tiny.tif'),
+    skarve_stat('POLYGON ((0 2, 2 2, 2 4, 0 4, 0 2))'::GEOMETRY, 'test/data/tiny.tif', 'variety');
+----
+2.5	10.5	5.0	3.0
+
+# MAP(VARCHAR, DOUBLE) and multi-band MAP(BIGINT, DOUBLE)
+query RRR
+SELECT
+    (skarve_zonal_map('POLYGON ((0 2, 2 2, 2 4, 0 4, 0 2))'::GEOMETRY, 'test/data/tiny.tif', 'median,variety'))['median'],
+    (skarve_zonal_bands('POLYGON ((0 2, 2 2, 2 4, 0 4, 0 2))'::GEOMETRY, 'test/data/tiny.tif', 'sum'))[1],
+    (skarve_zonal_bands('POLYGON ((0 2, 2 2, 2 4, 0 4, 0 2))'::GEOMETRY, 'test/data/tiny.tif', 'sum'))[2];
+----
+5.0	13.0	414.0
+
+# 5. Vectorized point-on-raster sampling (NoData -> NULL, valid -> exact value)
+query RRRR
+SELECT
+    skarve_sample('POINT (0.5 3.5)'::GEOMETRY, 'test/data/tiny.tif'),
+    skarve_sample('POINT (1.5 3.5)'::GEOMETRY, 'test/data/tiny.tif'),
+    (skarve_sample_bands('POINT (1.5 3.5)'::GEOMETRY, 'test/data/tiny.tif'))[1],
+    (skarve_sample_bands('POINT (1.5 3.5)'::GEOMETRY, 'test/data/tiny.tif'))[2];
+----
+NULL	2.0	2.0	102.0
+
+# 6. Multi-core multi-band table zonal stats from GeoJSON
+query TRRRR
+SELECT name, band_1_count, band_1_sum, band_1_median, band_2_sum
+FROM skarve_zonal_stats(
+    'test/data/tiny.geojson',
+    'test/data/tiny.tif',
+    stats := 'count,sum,median',
+    include := 'name',
+    crs := 'EPSG:3857'
+)
+ORDER BY name;
+----
+nw	3.0	13.0	5.0	414.0
+se	4.0	54.0	12.0	454.0
+
+# 7. Strict CRS contract: mismatch fails closed by default
+statement error
+SELECT skarve_mean('POLYGON ((0.000001 0.000001, 0.00002 0.000001, 0.00002 0.00002, 0.000001 0.00002, 0.000001 0.000001))'::GEOMETRY('OGC:CRS84'), 'test/data/tiny.tif');
+----
+CRS
+
+# Opt-in reprojection succeeds cleanly on GEOMETRY('OGC:CRS84')
+query I
+SELECT skarve_mean('POLYGON ((0.000001 0.000001, 0.00002 0.000001, 0.00002 0.00002, 0.000001 0.00002, 0.000001 0.000001))'::GEOMETRY('OGC:CRS84'), 'test/data/tiny.tif', true) IS NOT NULL;
+----
+true
+
+# 8. Reader cache inspection and manual eviction
+query I
+SELECT count(*) >= 1 FROM skarve_cache_info();
+----
+true
+
+query I
+SELECT skarve_cache_clear() >= 1;
+----
+true
