@@ -3,13 +3,47 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import json
 import os
+import sys
 import threading
 import warnings
 
 from skarve.common import need
 
 _LON_LAT_CODES = frozenset({"EPSG:4326", "OGC:CRS84", "CRS84"})
+
+
+def _is_pyproj_crs(crs):
+    """Whether `crs` is an instance of `pyproj.CRS`, without importing `pyproj`."""
+    pyproj = sys.modules.get("pyproj")
+    crs_type = getattr(pyproj, "CRS", None)
+    return isinstance(crs_type, type) and isinstance(crs, crs_type)
+
+
+def _strict_authority_code(crs):
+    """Canonical authority code from a non-pyproj CRS supporting exact 100%-confidence lookup."""
+    to_authority = getattr(crs, "to_authority", None)
+    if not callable(to_authority):
+        return None
+    try:
+        authority = to_authority(confidence_threshold=100)
+    except TypeError:
+        return None
+    if isinstance(authority, (tuple, list)) and len(authority) == 2:
+        auth, code = authority
+        if isinstance(auth, str) and isinstance(code, str):
+            return _fast_code(f"{auth}:{code}")
+    return None
+
+
+def _wkt_of(crs):
+    """WKT definition from a CRS-like object exposing `.to_wkt()`, or `None`."""
+    to_wkt = getattr(crs, "to_wkt", None)
+    if not callable(to_wkt):
+        return None
+    wkt = to_wkt()
+    return wkt if isinstance(wkt, str) and wkt.strip() else None
 
 
 def _fast_code(crs):
@@ -46,6 +80,16 @@ def _fast_code(crs):
     return None
 
 
+def _code_of(crs):
+    """Canonical authority code without importing pyproj, including exact non-pyproj CRS objects."""
+    code = _fast_code(crs)
+    if code is not None:
+        return code
+    if not _is_pyproj_crs(crs):
+        return _strict_authority_code(crs)
+    return None
+
+
 class _Points(ctypes.Structure):
     """SkarvePoints in skarve_v05.h."""
 
@@ -79,13 +123,19 @@ def known(crs):
 
 def text(crs):
     """The CRS as text for the engine: its code if that means the same, or else its definition."""
-    fast = _fast_code(crs)
+    fast = _code_of(crs)
     if fast is not None:
         return fast
     if isinstance(crs, str):
         return _text_str(crs)
-    if hasattr(crs, "to_authority") and hasattr(crs, "to_wkt"):
+    if _is_pyproj_crs(crs):
         return _text(crs)
+    wkt = _wkt_of(crs)
+    if wkt is not None:
+        return _text_str(wkt)
+    if isinstance(crs, dict):
+        found = known(crs)
+        return json.dumps(crs, sort_keys=True) if found is None else _text(found)
     found = known(crs)
     if found is None:
         return f"EPSG:{crs}" if isinstance(crs, int) and not isinstance(crs, bool) else str(crs)
@@ -105,7 +155,10 @@ def _text(crs):
     if authority and authority[0] in ("EPSG", "ESRI", "OGC"):
         code = ":".join(authority)
         # Others are only likely, for example if the definition does not name its datum.
-        if crs.to_authority(min_confidence=100) or crs.equals(known(code), ignore_axis_order=True):
+        if crs.to_authority(min_confidence=100):
+            return code
+        target = known(code)
+        if target is not None and crs.equals(target, ignore_axis_order=True):
             return code
     return crs.to_wkt()
 
@@ -118,28 +171,31 @@ def name(crs):
 
 
 def is_same(one, other):
-    if one is other or str(one) == str(other):
+    if one is other:
         return True
-    c1, c2 = _fast_code(one), _fast_code(other)
+    if isinstance(one, str) and isinstance(other, str) and one == other:
+        return True
+    c1, c2 = _code_of(one), _code_of(other)
     if c1 is not None and c2 is not None and (c1 == c2 or {c1, c2} <= _LON_LAT_CODES):
         return True
-    one, other = known(one), known(other)
-    if one is None or other is None:
-        return False
+    p1, p2 = known(one), known(other)
+    if p1 is None or p2 is None:
+        t1, t2 = text(one), text(other)
+        return bool(t1) and t1 == t2
     # Here x always comes before y, whatever the CRS says.
-    if one.equals(other, ignore_axis_order=True):
+    if p1.equals(p2, ignore_axis_order=True):
         return True
-    code = one.to_epsg()
-    if code is not None and code == other.to_epsg():
+    code = p1.to_epsg()
+    if code is not None and code == p2.to_epsg():
         return True
     # Definitions of polar projections often disagree on where the axes point.
-    if not (one.is_projected and other.is_projected):
+    if not (p1.is_projected and p2.is_projected):
         return False
-    units = [[axis.unit_conversion_factor for axis in crs.axis_info] for crs in (one, other)]
+    units = [[axis.unit_conversion_factor for axis in crs.axis_info] for crs in (p1, p2)]
     return (
         units[0] == units[1]
-        and one.coordinate_operation == other.coordinate_operation
-        and one.geodetic_crs.equals(other.geodetic_crs, ignore_axis_order=True)
+        and p1.coordinate_operation == p2.coordinate_operation
+        and p1.geodetic_crs.equals(p2.geodetic_crs, ignore_axis_order=True)
     )
 
 
